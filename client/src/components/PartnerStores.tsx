@@ -152,7 +152,7 @@ export function PartnerStoresPublicSection() {
     fetch("/api/partners")
       .then((response) => (response.ok ? (response.json() as Promise<PartnerStore[]>) : null))
       .then((data) => {
-        if (alive && Array.isArray(data) && data.length > 0) {
+        if (alive && Array.isArray(data)) {
           setStores(data);
           writeLocalStores(data);
         }
@@ -257,7 +257,7 @@ export function PartnerStoresAdminPanel() {
       const response = await fetch("/api/admin/partners");
       if (response.ok) {
         const serverItems = (await response.json()) as PartnerStore[];
-        if (Array.isArray(serverItems) && serverItems.length > 0) {
+        if (Array.isArray(serverItems)) {
           setStores(serverItems);
           writeLocalStores(serverItems);
         }
