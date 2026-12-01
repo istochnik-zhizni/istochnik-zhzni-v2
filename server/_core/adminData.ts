@@ -122,14 +122,14 @@ export async function ensureAdminTables() {
 export async function recordSiteVisit(visitorKey: string) {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return;
+  if (!db) throw new Error("Database is not available");
   await db.execute(`INSERT INTO site_visits (visitor_key) VALUES (?)`, [visitorKey]);
 }
 
 export async function getSiteVisitStats() {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return { todayViews: 0, todayUnique: 0, totalViews: 0 };
+  if (!db) throw new Error("Database is not available");
   const [rows] = await db.query(`
     SELECT COUNT(*) AS totalViews,
       COALESCE(SUM(visited_at >= CURRENT_DATE), 0) AS todayViews,
@@ -185,19 +185,19 @@ function parseOrderRow(row: Record<string, unknown>) {
 export async function listOrders() {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return [];
+  if (!db) throw new Error("Database is not available");
   const [rows] = await db.query(`SELECT id, type, customer_name AS customerName, phone, address, organization, city,
     district, object_type AS objectType, payment, customer_comment AS comment, items_json AS itemsJson, total, status, created_at AS createdAt
     FROM site_orders ORDER BY created_at DESC, id DESC`);
   return (rows as Array<Record<string, unknown>>).map(parseOrderRow);
 }
 
-export async function advanceOrderStatus(id: number, expectedStatus: "Новый" | "Принят") {
+export async function advanceOrderStatus(id: number, expectedStatus: "Новый" | "Принят" | "Отправлен") {
   await ensureAdminTables();
   const db = getPool();
   if (!db) throw new Error("Database is not available");
   const [result] = await db.execute(
-    `UPDATE site_orders SET status = CASE status WHEN 'Новый' THEN 'Принят' WHEN 'Принят' THEN 'Выполнен' ELSE status END
+    `UPDATE site_orders SET status = CASE status WHEN 'Новый' THEN 'Принят' WHEN 'Принят' THEN 'Отправлен' WHEN 'Отправлен' THEN 'Выполнен' ELSE status END
      WHERE id = ? AND status = ?`,
     [id, expectedStatus],
   );
@@ -206,7 +206,7 @@ export async function advanceOrderStatus(id: number, expectedStatus: "Новый
   if (!row) return null;
   return {
     id: Number(row.id),
-    status: String(row.status) as "Новый" | "Принят" | "Выполнен",
+    status: String(row.status) as "Новый" | "Принят" | "Отправлен" | "Выполнен",
     trackingToken: String(row.trackingToken ?? ""),
     advanced: Number((result as { affectedRows?: number }).affectedRows ?? 0) > 0,
   };
@@ -215,7 +215,7 @@ export async function advanceOrderStatus(id: number, expectedStatus: "Новый
 export async function getOrderByTrackingToken(trackingToken: string) {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return null;
+  if (!db) throw new Error("Database is not available");
   const [rows] = await db.query(`SELECT id, type, customer_name AS customerName, phone, address, organization, city,
     district, object_type AS objectType, payment, customer_comment AS comment, items_json AS itemsJson, total, status, created_at AS createdAt
     FROM site_orders WHERE tracking_token = ? LIMIT 1`, [trackingToken]);
@@ -247,7 +247,7 @@ export async function saveReview(review: { orderId: number; trackingToken: strin
 export async function listReviews(limit = 20) {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return [];
+  if (!db) throw new Error("Database is not available");
   const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
   const [rows] = await db.query(`SELECT id, rating, review_text AS text, created_at AS createdAt
     FROM site_reviews WHERE moderation_status = 'Опубликован' AND review_text IS NOT NULL AND TRIM(review_text) <> ''
@@ -260,7 +260,7 @@ export type ReviewModerationStatus = "На проверке" | "Опублико
 export async function listAdminReviews(limit = 100) {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return [];
+  if (!db) throw new Error("Database is not available");
   const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
   const [rows] = await db.query(`SELECT r.id, r.order_id AS orderId, r.rating, r.review_text AS text,
       r.moderation_status AS status, r.created_at AS createdAt, o.customer_name AS customerName
@@ -292,7 +292,7 @@ export async function deleteReview(id: number) {
 export async function getSiteData() {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return { settings: {}, points: [], catalog: [] };
+  if (!db) throw new Error("Database is not available");
   const [settings] = await db.query(`SELECT setting_key AS settingKey, setting_value AS settingValue FROM site_settings`);
   const [points] = await db.query("SELECT id, address, landmark, top, left_pos AS `left`, latitude, longitude, hours FROM site_water_points ORDER BY id");
   const [catalog] = await db.query(`SELECT id, category_id AS categoryId, title, description, price, price_text AS priceText, unit, tone, photo_url AS photoUrl, photo_urls AS photoUrls, in_stock AS inStock FROM site_catalog_items WHERE deleted = 0 ORDER BY updated_at DESC`);
@@ -306,14 +306,14 @@ export async function getSiteData() {
 export async function saveSetting(key: string, value: string) {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return;
+  if (!db) throw new Error("Database is not available");
   await db.execute(`INSERT INTO site_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`, [key, value]);
 }
 
 export async function saveWaterPoint(point: { id?: number; address: string; landmark: string; top: string; left: string; latitude?: number | null; longitude?: number | null; hours?: string }) {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return null;
+  if (!db) throw new Error("Database is not available");
   const [result] = await db.execute(`INSERT INTO site_water_points (address, landmark, top, left_pos, latitude, longitude, hours) VALUES (?, ?, ?, ?, ?, ?, ?)`, [point.address, point.landmark, point.top, point.left, point.latitude ?? null, point.longitude ?? null, point.hours ?? "24/7"]);
   return (result as { insertId: number }).insertId;
 }
@@ -328,7 +328,7 @@ export async function deleteWaterPoint(id: number) {
 export async function saveCatalogItem(item: { id: string; categoryId: string; title: string; description?: string; price?: number; priceText?: string; unit?: string; tone?: string; photoUrl?: string; photoUrls?: string[]; inStock?: boolean }) {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return;
+  if (!db) throw new Error("Database is not available");
   await db.execute(`INSERT INTO site_catalog_items (id, category_id, title, description, price, price_text, unit, tone, photo_url, photo_urls, in_stock, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) ON DUPLICATE KEY UPDATE category_id=VALUES(category_id), title=VALUES(title), description=VALUES(description), price=VALUES(price), price_text=VALUES(price_text), unit=VALUES(unit), tone=VALUES(tone), photo_url=VALUES(photo_url), photo_urls=VALUES(photo_urls), in_stock=VALUES(in_stock), deleted=0`, [item.id, item.categoryId, item.title, item.description ?? "", item.price ?? 0, item.priceText ?? null, item.unit ?? "за штуку", item.tone ?? "product-blue", item.photoUrl ?? null, JSON.stringify(item.photoUrls ?? (item.photoUrl ? [item.photoUrl] : [])), item.inStock === false ? 0 : 1]);
 }
 
@@ -357,7 +357,7 @@ const partnerStoreSelect = `SELECT id, name, locality AS city, address, photo_da
 export async function listPartnerStores() {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return [];
+  if (!db) throw new Error("Database is not available");
   const [rows] = await db.query(`${partnerStoreSelect} ORDER BY city, name, id`);
   return rows as Array<Record<string, unknown>>;
 }

@@ -221,7 +221,7 @@ async function startServer() {
     const id = Number(req.params.id);
     const expectedStatus = req.body?.expectedStatus;
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Некорректный номер заказа" });
-    if (expectedStatus !== "Новый" && expectedStatus !== "Принят") return res.status(400).json({ error: "Некорректный исходный статус заказа" });
+    if (!["Новый", "Принят", "Отправлен"].includes(expectedStatus)) return res.status(400).json({ error: "Некорректный исходный статус заказа" });
     try {
       const order = await advanceOrderStatus(id, expectedStatus);
       if (!order) return res.status(404).json({ error: "Заказ не найден" });
