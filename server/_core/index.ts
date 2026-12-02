@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import express, { type Response } from "express";
 import { createServer } from "http";
 import { getPool } from "../db";
+import { addAboutGalleryPhoto, galleryMediaId, listAboutGallery, removeAboutGalleryPhoto } from "./aboutGallery";
 import { InvalidPhoto, readMedia, saveMedia } from "./siteMedia";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
@@ -102,6 +103,28 @@ async function startServer() {
   app.use(["/api/admin", "/api/orders", "/api/site-data", "/api/partners"], (_req, res, next) => {
     res.set("Cache-Control", "private, no-store");
     next();
+  });
+
+  app.get("/api/about-gallery", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try { return res.json(await listAboutGallery()); }
+    catch (error) { logDbFailure("[AboutGallery] List failed", error); return res.status(503).json({ error: "Галерея цеха временно недоступна." }); }
+  });
+  app.post("/api/admin/about-gallery", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const id = req.body?.id;
+    if (typeof id !== "string" || !galleryMediaId.test(id)) return res.status(400).json({ error: "Сначала загрузите фотографию." });
+    try {
+      const photo = await addAboutGalleryPhoto(id);
+      if (!photo) return res.status(404).json({ error: "Файл фотографии не найден. Загрузите его снова." });
+      return res.status(201).json({ photo });
+    } catch (error) { logDbFailure("[AboutGallery] Add failed", error); return res.status(503).json({ error: "Не удалось добавить фотографию в галерею." }); }
+  });
+  app.delete("/api/admin/about-gallery/:id", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    if (!galleryMediaId.test(req.params.id)) return res.status(400).json({ error: "Некорректный номер фотографии." });
+    try { await removeAboutGalleryPhoto(req.params.id); return res.status(204).end(); }
+    catch (error) { logDbFailure("[AboutGallery] Remove failed", error); return res.status(503).json({ error: "Не удалось удалить фотографию из галереи." }); }
   });
 
   app.post("/api/admin/media", (req, res, next) => {
