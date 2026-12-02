@@ -1,4 +1,7 @@
 {
+  "functions": {
+    "api/index.js": { "includeFiles": "dist/index.js" }
+  },
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api/index" },
     { "source": "/(.*)", "destination": "/index.html" }

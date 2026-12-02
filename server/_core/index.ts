@@ -37,7 +37,6 @@ import {
   listPartnerStores,
   savePartnerStore,
   deletePartnerStore,
-  ensureAdminTables,
 } from "./adminData";
 
 const adminOrderStreams = new Set<Response>();
@@ -117,7 +116,6 @@ async function startServer() {
   // safety margin for JSON metadata and base64-encoded image payloads.
   app.use(express.json({ limit: "4mb" }));
   app.use(express.urlencoded({ limit: "4mb", extended: true }));
-  await ensureAdminTables();
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
   app.get("/api/geocode", async (req, res) => {
@@ -134,7 +132,7 @@ async function startServer() {
     } catch (error) { console.error("[Geocode] failed", error); return res.status(502).json({ error: "Не удалось выполнить геокодирование" }); }
   });
   app.get("/api/site-data", async (req, res) => {
-    if (!isAdminRequest(req)) {
+    if (req.method === "GET" && !isAdminRequest(req)) {
       const forwardedFor = req.headers["x-forwarded-for"];
       const clientAddress = Array.isArray(forwardedFor) ? forwardedFor[0] : String(forwardedFor ?? req.ip ?? req.socket.remoteAddress ?? "unknown").split(",")[0].trim();
       const visitorKey = createHash("sha256").update(`${clientAddress}|${req.get("user-agent") ?? ""}`).digest("hex");
@@ -356,6 +354,7 @@ async function startServer() {
   });
   registerOAuthRoutes(app);
   app.use("/api/trpc", createExpressMiddleware({ router: appRouter, createContext }));
+  app.use("/api", (_req, res) => res.status(404).json({ error: "Маршрут API не найден" }));
   if (process.env.NODE_ENV === "development") await setupVite(app, server);
   else if (!process.env.VERCEL) serveStatic(app);
 

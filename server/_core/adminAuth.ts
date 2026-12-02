@@ -7,23 +7,24 @@ function cookieHeader(value: string, maxAge: number) {
 }
 
 export const ADMIN_COOKIE = "istochnik_admin_session";
-const ADMIN_LOGIN = process.env.ADMIN_LOGIN ?? "arhangeli1990";
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "gavreil-i-mihail21.11.1990";
-const SESSION_SECRET = process.env.ADMIN_SESSION_SECRET ?? createHash("sha256").update(ADMIN_PASSWORD).digest("hex");
+const ADMIN_LOGIN = process.env.ADMIN_LOGIN;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+const SESSION_SECRET = process.env.ADMIN_SESSION_SECRET;
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
-const ADMIN_SESSION_SECONDS = 10 * 365 * 24 * 60 * 60;
+const ADMIN_SESSION_SECONDS = 7 * 24 * 60 * 60;
 const failedAttempts = new Map<string, { count: number; lockedUntil: number }>();
 
 function attemptKey(login: unknown, clientKey: string) {
   return `${clientKey}:${String(login ?? "")}`;
 }
 
-function sign(value: string) {
-  return createHmac("sha256", SESSION_SECRET).update(value).digest("base64url");
+function sign(value: string, secret: string) {
+  return createHmac("sha256", secret).update(value).digest("base64url");
 }
 
 export function checkAdminCredentials(login: unknown, password: unknown, clientKey = "unknown") {
+  if (!ADMIN_LOGIN || !ADMIN_PASSWORD || !SESSION_SECRET) return false;
   const key = attemptKey(login, clientKey);
   const state = failedAttempts.get(key);
   if (state?.lockedUntil && state.lockedUntil > Date.now()) return false;
@@ -53,9 +54,10 @@ export function adminLockoutSeconds(login: unknown, clientKey = "unknown") {
 }
 
 export function issueAdminSession(res: Response) {
+  if (!ADMIN_LOGIN || !ADMIN_PASSWORD || !SESSION_SECRET) throw new Error("Admin credentials are not configured");
   const expires = Date.now() + ADMIN_SESSION_SECONDS * 1000;
   const payload = `${ADMIN_LOGIN}.${expires}`;
-  const token = `${payload}.${sign(payload)}`;
+  const token = `${payload}.${sign(payload, SESSION_SECRET)}`;
   res.setHeader("Set-Cookie", cookieHeader(token, ADMIN_SESSION_SECONDS));
 }
 
@@ -64,15 +66,18 @@ export function clearAdminSession(res: Response) {
 }
 
 export function isAdminRequest(req: Request) {
+  if (!ADMIN_LOGIN || !ADMIN_PASSWORD || !SESSION_SECRET) return false;
   const token = parse(req.headers.cookie ?? "")[ADMIN_COOKIE];
   if (!token) return false;
   const parts = token.split(".");
   if (parts.length !== 3) return false;
   const [login, expiresText, signature] = parts;
   const payload = `${login}.${expiresText}`;
-  if (login !== ADMIN_LOGIN || Number(expiresText) < Date.now()) return false;
-  const expected = sign(payload);
-  return expected.length === signature.length && timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
+  const expires = Number(expiresText);
+  if (login !== ADMIN_LOGIN || !Number.isSafeInteger(expires) || expires <= Date.now()) return false;
+  const expected = Buffer.from(sign(payload, SESSION_SECRET));
+  const received = Buffer.from(signature);
+  return expected.length === received.length && timingSafeEqual(expected, received);
 }
 
 export function requireAdmin(req: Request, res: Response) {

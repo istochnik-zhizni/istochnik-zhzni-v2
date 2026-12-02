@@ -2,6 +2,7 @@ import { COOKIE_NAME, ONE_YEAR_MS, OAUTH_STATE_COOKIE, decodeOAuthState } from "
 import { parse as parseCookieHeader } from "cookie";
 import type { Express, Request, Response } from "express";
 import * as db from "../db";
+import { ensureAdminTables } from "./adminData";
 import { getSessionCookieOptions } from "./cookies";
 import { sdk } from "./sdk";
 
@@ -40,6 +41,7 @@ export function registerOAuthRoutes(app: Express) {
         return;
       }
 
+      await ensureAdminTables();
       await db.upsertUser({
         openId: userInfo.openId,
         name: userInfo.name || null,
