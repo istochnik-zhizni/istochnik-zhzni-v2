@@ -321,7 +321,7 @@ export async function saveWaterPoint(point: { id?: number; address: string; land
 export async function deleteWaterPoint(id: number) {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return;
+  if (!db) throw new Error("Database is not available");
   await db.execute(`DELETE FROM site_water_points WHERE id = ?`, [id]);
 }
 
@@ -335,7 +335,7 @@ export async function saveCatalogItem(item: { id: string; categoryId: string; ti
 export async function deleteCatalogItem(id: string) {
   await ensureAdminTables();
   const db = getPool();
-  if (!db) return;
+  if (!db) throw new Error("Database is not available");
   await db.execute(`UPDATE site_catalog_items SET deleted = 1 WHERE id = ?`, [id]);
 }
 

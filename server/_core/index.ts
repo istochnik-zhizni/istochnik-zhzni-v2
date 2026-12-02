@@ -113,8 +113,10 @@ async function sendTelegramNotification(order: Record<string, any>) {
 async function startServer() {
   const app = express();
   const server = createServer(app);
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  // Vercel serverless functions reject request bodies above 4.5 MB. Keep a small
+  // safety margin for JSON metadata and base64-encoded image payloads.
+  app.use(express.json({ limit: "4mb" }));
+  app.use(express.urlencoded({ limit: "4mb", extended: true }));
   await ensureAdminTables();
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
@@ -138,7 +140,12 @@ async function startServer() {
       const visitorKey = createHash("sha256").update(`${clientAddress}|${req.get("user-agent") ?? ""}`).digest("hex");
       try { await recordSiteVisit(visitorKey); } catch (error) { console.error("[Visits] Failed to record visit", error); }
     }
-    res.json(await getSiteData());
+    try {
+      return res.json(await getSiteData());
+    } catch (error) {
+      console.error("[SiteData] Could not load site data", error);
+      return res.status(503).json({ error: "Данные сайта временно недоступны" });
+    }
   });
 
   app.post("/api/admin/login", (req, res) => {
@@ -152,9 +159,17 @@ async function startServer() {
     return res.json({ authenticated: true, login: req.body?.login });
   });
   app.get("/api/admin/session", (req, res) => res.json({ authenticated: isAdminRequest(req) }));
-  app.get("/api/admin/stats", async (req, res) => { if (!requireAdmin(req, res)) return; res.json(await getSiteVisitStats()); });
+  app.get("/api/admin/stats", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try { return res.json(await getSiteVisitStats()); }
+    catch (error) { console.error("[Stats] Could not load stats", error); return res.status(503).json({ error: "Статистика временно недоступна" }); }
+  });
   app.post("/api/admin/logout", (req, res) => { clearAdminSession(res); res.json({ authenticated: false }); });
-  app.get("/api/admin/orders", async (req, res) => { if (!requireAdmin(req, res)) return; res.json(await listOrders()); });
+  app.get("/api/admin/orders", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try { return res.json(await listOrders()); }
+    catch (error) { console.error("[Orders] Could not load admin orders", error); return res.status(503).json({ error: "Заказы временно недоступны" }); }
+  });
   app.get("/api/admin/reviews", async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try { return res.json(await listAdminReviews()); }
@@ -235,7 +250,18 @@ async function startServer() {
       return res.status(503).json({ error: "Не удалось обновить статус заказа" });
     }
   });
-  app.put("/api/admin/settings", async (req, res) => { if (!requireAdmin(req, res)) return; for (const [key, value] of Object.entries(req.body ?? {})) await saveSetting(key, String(value)); res.json(await getSiteData()); });
+  app.put("/api/admin/settings", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try {
+      for (const [key, value] of Object.entries(req.body ?? {})) {
+        if (key.length > 120) return res.status(400).json({ error: "Некорректный ключ настройки" });
+        const serialized = String(value);
+        if (serialized.length > 3_000_000) return res.status(413).json({ error: "Файл настройки слишком большой" });
+        await saveSetting(key, serialized);
+      }
+      return res.json(await getSiteData());
+    } catch (error) { console.error("[Settings] Save failed", error); return res.status(503).json({ error: "Не удалось сохранить настройки сайта" }); }
+  });
   app.post("/api/admin/water-points", async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const body = req.body ?? {};
@@ -244,9 +270,27 @@ async function startServer() {
     try { const id = await saveWaterPoint({ ...body, latitude, longitude }); return res.status(201).json({ id }); }
     catch (error) { console.error("[WaterPoints] Save failed", error); return res.status(503).json({ error: "Не удалось сохранить адрес водомата" }); }
   });
-  app.delete("/api/admin/water-points/:id", async (req, res) => { if (!requireAdmin(req, res)) return; await deleteWaterPoint(Number(req.params.id)); res.json({ ok: true }); });
-  app.post("/api/admin/catalog", async (req, res) => { if (!requireAdmin(req, res)) return; await saveCatalogItem(req.body); res.json({ ok: true }); });
-  app.delete("/api/admin/catalog/:id", async (req, res) => { if (!requireAdmin(req, res)) return; await deleteCatalogItem(req.params.id); res.json({ ok: true }); });
+  app.delete("/api/admin/water-points/:id", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try { await deleteWaterPoint(Number(req.params.id)); return res.json({ ok: true }); }
+    catch (error) { console.error("[WaterPoints] Delete failed", error); return res.status(503).json({ error: "Не удалось удалить адрес водомата" }); }
+  });
+  app.post("/api/admin/catalog", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try {
+      const item = req.body ?? {};
+      if (typeof item.id !== "string" || typeof item.categoryId !== "string" || typeof item.title !== "string" || item.title.trim().length > 255) return res.status(400).json({ error: "Проверьте раздел, название и описание товара" });
+      const photos = Array.isArray(item.photoUrls) ? item.photoUrls : [];
+      if (photos.some((photo: unknown) => typeof photo !== "string" || photo.length > 2_100_000) || JSON.stringify(photos).length > 3_200_000) return res.status(413).json({ error: "Фотография слишком большая. Сожмите её до разрешённого размера (до 1.5 МБ) перед загрузкой" });
+      await saveCatalogItem(item);
+      return res.json({ ok: true });
+    } catch (error) { console.error("[Catalog] Save failed", error); return res.status(503).json({ error: "Не удалось сохранить товар в базе" }); }
+  });
+  app.delete("/api/admin/catalog/:id", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try { await deleteCatalogItem(req.params.id); return res.json({ ok: true }); }
+    catch (error) { console.error("[Catalog] Delete failed", error); return res.status(503).json({ error: "Не удалось удалить товар" }); }
+  });
 
   app.post("/api/orders", async (req, res) => {
     const order = req.body ?? {};
@@ -264,13 +308,17 @@ async function startServer() {
     }
   });
   app.get("/api/orders/track/:token", async (req, res) => {
-    const order = await getOrderByTrackingToken(req.params.token);
-    if (!order) return res.status(404).json({ error: "Заказ не найден" });
-    return res.json(order);
+    try {
+      const order = await getOrderByTrackingToken(req.params.token);
+      if (!order) return res.status(404).json({ error: "Заказ не найден" });
+      return res.json(order);
+    } catch (error) { console.error("[Orders] Tracking lookup failed", error); return res.status(503).json({ error: "Отслеживание заказа временно недоступно" }); }
   });
   app.get("/api/orders/track/:token/events", async (req, res) => {
     const token = req.params.token;
-    const order = await getOrderByTrackingToken(token);
+    let order;
+    try { order = await getOrderByTrackingToken(token); }
+    catch (error) { console.error("[Orders] Tracking stream lookup failed", error); return res.status(503).json({ error: "Отслеживание заказа временно недоступно" }); }
     if (!order) return res.status(404).json({ error: "Заказ не найден" });
     let streams = trackingStreams.get(token);
     if (!streams) { streams = new Set<Response>(); trackingStreams.set(token, streams); }

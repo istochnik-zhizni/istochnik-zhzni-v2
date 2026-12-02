@@ -16,6 +16,9 @@ type PartnerDraft = Omit<PartnerStore, "id">;
 
 const emptyDraft: PartnerDraft = { name: "", city: "", address: "", photoUrl: "", latitude: "", longitude: "", mapLabel: "" };
 const PHOTO_SEP = "|||";
+const MAX_PHOTO_BYTES = 1_500_000;
+const MAX_PHOTO_PAYLOAD_BYTES = 3_200_000;
+const dataUrlBytes = (value: string) => { const base64 = value.split(",", 2)[1] ?? ""; return Math.ceil((base64.length * 3) / 4) - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0); };
 
 const parsePhotos = (raw?: string | number | null): string[] =>
   typeof raw === "string" ? raw.split(PHOTO_SEP).map((s) => s.trim()).filter(Boolean) : [];
@@ -329,6 +332,7 @@ export function PartnerStoresAdminPanel() {
     try {
       setError("");
       const compressed = await Promise.all(files.map(compressImageFile));
+      if (compressed.some((photo) => dataUrlBytes(photo) > MAX_PHOTO_BYTES) || compressed.some((photo) => dataUrlBytes(photo) > MAX_PHOTO_BYTES) || [...parsePhotos(draft.photoUrl), ...compressed].reduce((sum, photo) => sum + dataUrlBytes(photo), 0) > MAX_PHOTO_PAYLOAD_BYTES) throw new Error("Фотография слишком большая. Сожмите её до разрешённого размера (до 1.5 МБ) перед загрузкой");
       const existing = parsePhotos(draft.photoUrl);
       const merged = [...existing, ...compressed].slice(0, 4);
       setDraft((current) => ({ ...current, photoUrl: merged.join(PHOTO_SEP) }));
