@@ -17,7 +17,7 @@
         m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};
         m[i].l=1*new Date();
         for (var j = 0; j < document.scripts.length; j++) { if (document.scripts[j].src === r) { return; } }
-        k=e.createElement(t),a=e.getElementsByTagName(t),k.async=1,k.src=r,a.parentNode.insertBefore(k,a)
+        k=e.createElement(t),k.async=1,k.src=r,e.head.appendChild(k)
       })(window, document,'script','https://mc.yandex.ru/metrika/tag.js?id=114577136', 'ym');ym(114577136, 'init', {ssr:true, webvisor:true, clickmap:true, accurateTrackBounce:true, trackLinks:true});
     </script>
 <meta property="og:url"
@@ -89,6 +89,5 @@
     <noscript><div><img src="https://mc.yandex.ru/watch/114577136" style="position:absolute; left:-9999px;" alt="" /></div></noscript>
     <script src="/api/platform/config.js"></script>
     <script type="module" src="/src/main.tsx"></script>
-    <script>if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js"));</script>
   </body>
 </html>

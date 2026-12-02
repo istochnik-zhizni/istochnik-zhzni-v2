@@ -2,6 +2,8 @@ import "dotenv/config";
 import { createHash } from "node:crypto";
 import express, { type Response } from "express";
 import { createServer } from "http";
+import { getPool } from "../db";
+import { InvalidPhoto, readMedia, saveMedia } from "./siteMedia";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { publicPlatformScript } from "./publicConfig";
@@ -20,6 +22,7 @@ import {
   advanceOrderStatus,
   deleteCatalogItem,
   deleteWaterPoint,
+  ensureAdminTables,
   getOrderByTrackingToken,
   getSiteData,
   getSiteVisitStats,
@@ -70,7 +73,7 @@ function parsePartnerStore(body: any, id?: number) {
   const latitude = body?.latitude === "" || body?.latitude == null ? null : Number(body.latitude);
   const longitude = body?.longitude === "" || body?.longitude == null ? null : Number(body.longitude);
   if (!name || name.length > 255 || !city || city.length > 160 || !address || address.length > 500 || mapLabel.length > 255) return null;
-  if (photoUrl.length > 8_000_000 || (photoUrl && !photoUrl.split("|||").every((item: string) => /^(https?:\/\/|data:image\/[a-zA-Z0-9.+-]+;base64,)/.test(item.trim())))) return null;
+  if (photoUrl.length > 4_000_100 || (photoUrl && photoUrl.split("|||").length > 2)) return null;
   if (latitude == null || longitude == null) return null;
   if (latitude != null && (!Number.isFinite(latitude) || latitude < -90 || latitude > 90)) return null;
   if (longitude != null && (!Number.isFinite(longitude) || longitude < -180 || longitude > 180)) return null;
@@ -83,30 +86,10 @@ function notifyCustomerStatus(trackingToken: string, orderId: number, status: st
   for (const stream of streams) sendSse(stream, { type: "status", orderId, status });
 }
 
-async function sendTelegramNotification(order: Record<string, any>) {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID;
-  if (!token || !chatId) return;
-  const items = Array.isArray(order.items)
-    ? order.items.map((item: { title?: string; quantity?: number; price?: number }) => `• ${item.title ?? "Товар"} × ${item.quantity ?? 1} — ${item.price ?? 0} ₽`).join("\n")
-    : "• Состав заказа не указан";
-  const customer = order.customer ?? {};
-  const message = [
-    order.type ? `Новая заявка (${order.type}) с сайта «Источник жизни»` : "Новый заказ с сайта «Источник жизни»",
-    `Имя: ${customer.name ?? "—"}`, `Телефон: ${customer.phone ?? "—"}`,
-    `Организация: ${customer.organization ?? "—"}`, `Город/село: ${customer.city ?? "—"}`,
-    `Тип объекта: ${customer.objectType ?? "—"}`, `Район: ${customer.district ?? "—"}`,
-    `Адрес: ${customer.address ?? "—"}`, `Оплата: ${order.payment ?? "—"}`,
-    `Комментарий: ${customer.comment || "—"}`, "", items, `Итого: ${order.total ?? 0} ₽`,
-  ].join("\n");
-  try {
-    const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: chatId, text: message }),
-    });
-    if (!response.ok) console.error("[Orders] Telegram rejected order", await response.text());
-  } catch (error) {
-    console.error("[Orders] Telegram delivery failed", error);
-  }
+function logDbFailure(operation: string, error: unknown) {
+  // mysql2 errors can contain the submitted SQL and its personal data.
+  const code = (error as { code?: string } | null)?.code;
+  console.error(operation, typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? code : "DB_ERROR");
 }
 
 async function startServer() {
@@ -116,6 +99,41 @@ async function startServer() {
   // safety margin for JSON metadata and base64-encoded image payloads.
   app.use(express.json({ limit: "4mb" }));
   app.use(express.urlencoded({ limit: "4mb", extended: true }));
+  app.use(["/api/admin", "/api/orders", "/api/site-data", "/api/partners"], (_req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    next();
+  });
+
+  app.post("/api/admin/media", (req, res, next) => {
+    if (requireAdmin(req, res)) next();
+  }, express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: 1_500_000 }), async (req, res) => {
+    try {
+      const mime = req.get("Content-Type")?.split(";")[0].trim().toLowerCase() ?? "";
+      if (!Buffer.isBuffer(req.body)) return res.status(415).json({ error: "Загрузите фото в формате JPEG, PNG или WebP." });
+      const db = getPool();
+      if (!db) throw new Error("Database is not available");
+      await ensureAdminTables();
+      return res.status(201).json({ url: await saveMedia(db, req.body, mime) });
+    } catch (error) {
+      if (error instanceof InvalidPhoto) return res.status(400).json({ error: error.message });
+      logDbFailure("[Media] Save failed", error);
+      return res.status(503).json({ error: "Не удалось сохранить фотографию. Попробуйте снова." });
+    }
+  });
+  app.get("/api/media/:id", async (req, res) => {
+    const id = req.params.id;
+    if (!/^[a-f0-9]{64}$/.test(id)) return res.status(404).end();
+    try {
+      const db = getPool();
+      if (!db) throw new Error("Database is not available");
+      const photo = await readMedia(db, id);
+      if (!photo) return res.status(404).end();
+      return res.set({ "Content-Type": photo.mime, "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" }).send(photo.bytes);
+    } catch (error) {
+      logDbFailure("[Media] Read failed", error);
+      return res.status(503).end();
+    }
+  });
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
   app.get("/api/geocode", async (req, res) => {
@@ -166,7 +184,7 @@ async function startServer() {
   app.get("/api/admin/orders", async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try { return res.json(await listOrders()); }
-    catch (error) { console.error("[Orders] Could not load admin orders", error); return res.status(503).json({ error: "Заказы временно недоступны" }); }
+    catch (error) { logDbFailure("[Orders] Could not load admin orders", error); return res.status(503).json({ error: "Заказы временно недоступны" }); }
   });
   app.get("/api/admin/reviews", async (req, res) => {
     if (!requireAdmin(req, res)) return;
@@ -205,7 +223,7 @@ async function startServer() {
     const store = parsePartnerStore(req.body);
     if (!store) return res.status(400).json({ error: "Проверьте название, село/город, адрес, фото и координаты магазина" });
     try { return res.status(201).json({ ok: true, id: await savePartnerStore(store) }); }
-   catch (error) { console.error("[Partners] Create failed", error); return res.status(503).json({ error: error instanceof Error ? error.message : "Не удалось сохранить магазин-партнёр" }); }
+    catch (error) { if (error instanceof InvalidPhoto) return res.status(400).json({ error: error.message }); logDbFailure("[Partners] Create failed", error); return res.status(503).json({ error: "Не удалось сохранить магазин-партнёр" }); }
   });
   app.put("/api/admin/partners/:id", async (req, res) => {
     if (!requireAdmin(req, res)) return;
@@ -214,7 +232,7 @@ async function startServer() {
     const store = parsePartnerStore(req.body, id);
     if (!store) return res.status(400).json({ error: "Проверьте название, село/город, адрес, фото и координаты магазина" });
     try { return res.json({ ok: true, id: await savePartnerStore(store) }); }
-    catch (error) { const missing = error instanceof Error && error.message === "Partner store not found"; return res.status(missing ? 404 : 503).json({ error: missing ? "Магазин не найден" : "Не удалось сохранить магазин-партнёр" }); }
+    catch (error) { if (error instanceof InvalidPhoto) return res.status(400).json({ error: error.message }); const missing = error instanceof Error && error.message === "Partner store not found"; if (!missing) logDbFailure("[Partners] Update failed", error); return res.status(missing ? 404 : 503).json({ error: missing ? "Магазин не найден" : "Не удалось сохранить магазин-партнёр" }); }
   });
   app.delete("/api/admin/partners/:id", async (req, res) => {
     if (!requireAdmin(req, res)) return;
@@ -278,11 +296,11 @@ async function startServer() {
     try {
       const item = req.body ?? {};
       if (typeof item.id !== "string" || typeof item.categoryId !== "string" || typeof item.title !== "string" || item.title.trim().length > 255) return res.status(400).json({ error: "Проверьте раздел, название и описание товара" });
-      const photos = Array.isArray(item.photoUrls) ? item.photoUrls : [];
-      if (photos.some((photo: unknown) => typeof photo !== "string" || photo.length > 2_100_000) || JSON.stringify(photos).length > 3_200_000) return res.status(413).json({ error: "Фотография слишком большая. Сожмите её до разрешённого размера (до 1.5 МБ) перед загрузкой" });
+      const photos = item.photoUrls ?? (item.photoUrl ? [item.photoUrl] : []);
+      if (!Array.isArray(photos) || photos.length > 4 || photos.some((photo: unknown) => typeof photo !== "string" || photo.length > 2_000_050)) return res.status(400).json({ error: "Можно сохранить до 4 фотографий размером до 1.5 МБ каждая." });
       await saveCatalogItem(item);
       return res.json({ ok: true });
-    } catch (error) { console.error("[Catalog] Save failed", error); return res.status(503).json({ error: "Не удалось сохранить товар в базе" }); }
+    } catch (error) { if (error instanceof InvalidPhoto) return res.status(400).json({ error: error.message }); logDbFailure("[Catalog] Save failed", error); return res.status(503).json({ error: "Не удалось сохранить товар в базе" }); }
   });
   app.delete("/api/admin/catalog/:id", async (req, res) => {
     if (!requireAdmin(req, res)) return;
@@ -292,16 +310,24 @@ async function startServer() {
 
   app.post("/api/orders", async (req, res) => {
     const order = req.body ?? {};
-    if (!order.customer || typeof order.customer !== "object" || !Array.isArray(order.items)) {
+    const requiredText = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+    const type = order.type ?? "order";
+    if (!order.customer || typeof order.customer !== "object" || !Array.isArray(order.items)
+      || !requiredText(order.customer.name) || !requiredText(order.customer.phone)
+      || !["order", "professional", "cooler", "product", "partner-business", "government-institution"].includes(type)
+      || (type === "order" && (!order.items.length || !requiredText(order.customer.address)))
+      || (order.requestKey != null && (typeof order.requestKey !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(order.requestKey)))) {
       return res.status(400).json({ error: "Проверьте данные заказа и попробуйте снова." });
     }
     try {
       const savedOrder = await saveOrder(order);
-      notifyAdminOrderChange(savedOrder.id, savedOrder.status);
-      res.status(201).json({ accepted: true, orderId: savedOrder.id, trackingToken: savedOrder.trackingToken, status: savedOrder.status });
-      void sendTelegramNotification(order);
+      if (savedOrder.created) {
+        console.info("[Orders] Persisted", { orderId: savedOrder.id, type });
+        notifyAdminOrderChange(savedOrder.id, savedOrder.status);
+      }
+      return res.status(savedOrder.created ? 201 : 200).json({ accepted: true, orderId: savedOrder.id, trackingToken: savedOrder.trackingToken, status: savedOrder.status });
     } catch (error) {
-      console.error("[Orders] Database save failed; order was not acknowledged", error);
+      logDbFailure("[Orders] Database save failed; order was not acknowledged", error);
       if (!res.headersSent) res.status(503).json({ error: "Не удалось сохранить заказ. Проверьте соединение и отправьте его ещё раз — корзина сохранена." });
     }
   });
@@ -354,6 +380,11 @@ async function startServer() {
   });
   registerOAuthRoutes(app);
   app.use("/api/trpc", createExpressMiddleware({ router: appRouter, createContext }));
+  app.use("/api", (error: { type?: string }, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (error.type === "entity.too.large") return res.status(413).json({ error: "Файл слишком большой. Максимальный размер фотографии — 1.5 МБ." });
+    if (error.type === "entity.parse.failed") return res.status(400).json({ error: "Не удалось прочитать данные запроса." });
+    return next(error);
+  });
   app.use("/api", (_req, res) => res.status(404).json({ error: "Маршрут API не найден" }));
   if (process.env.NODE_ENV === "development") await setupVite(app, server);
   else if (!process.env.VERCEL) serveStatic(app);

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type Pool } from "mysql2/promise";
 import { getPool as getSharedPool } from "../db";
+import { ensureMediaTable, storePhotoReference } from "./siteMedia";
 
 let initialized = false;
 let initialization: Promise<void> | null = null;
@@ -13,11 +14,12 @@ async function ensureColumn(db: Pool, table: string, column: string, definition:
     [table, column],
   );
   if (Number((rows as Array<Record<string, unknown>>)[0]?.columnCount ?? 0) === 0) {
-    await db.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition}`);
+    try { await db.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition}`); }
+    catch (error) { if ((error as { code?: string }).code !== "ER_DUP_FIELDNAME") throw error; }
   }
 }
 
-async function ensureIndex(db: Pool, table: string, index: string, createSql: string) {
+async function ensureIndex(db: Pool, table: string, index: string, createSql: string, required = false) {
   const [rows] = await db.query(
     `SELECT COUNT(*) AS indexCount FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`,
     [table, index],
@@ -26,6 +28,8 @@ async function ensureIndex(db: Pool, table: string, index: string, createSql: st
     try {
       await db.query(createSql);
     } catch (error) {
+      if ((error as { code?: string }).code === "ER_DUP_KEYNAME") return;
+      if (required) throw error;
       // Preserve all existing rows if an old installation contains duplicate non-null values.
       console.warn(`[Database] Could not add ${index}; existing data was left untouched.`, error);
     }
@@ -50,8 +54,9 @@ export async function ensureAdminTables() {
         customer_name VARCHAR(255), phone VARCHAR(64), address TEXT, organization VARCHAR(255), city VARCHAR(255),
         district VARCHAR(120), object_type VARCHAR(120), payment VARCHAR(120), customer_comment TEXT,
         items_json LONGTEXT, total DECIMAL(12,2) NOT NULL DEFAULT 0,
-        tracking_token VARCHAR(128), status VARCHAR(32) NOT NULL DEFAULT 'Новый',
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        tracking_token VARCHAR(128), request_key VARCHAR(36) NULL, status VARCHAR(32) NOT NULL DEFAULT 'Новый',
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_site_orders_request_key (request_key)
       )`);
       const orderColumns: Array<[string, string]> = [
         ["type", "VARCHAR(80) NOT NULL DEFAULT 'order'"],
@@ -62,10 +67,12 @@ export async function ensureAdminTables() {
         ["items_json", "LONGTEXT NULL"], ["total", "DECIMAL(12,2) NOT NULL DEFAULT 0"],
         // VARCHAR keeps existing status values intact; the transition SQL below owns the state machine.
         ["status", "VARCHAR(32) NOT NULL DEFAULT 'Новый'"], ["tracking_token", "VARCHAR(128) NULL"],
+        ["request_key", "VARCHAR(36) NULL"],
         ["created_at", "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP"],
       ];
       for (const [column, definition] of orderColumns) await ensureColumn(db, "site_orders", column, definition);
       await ensureIndex(db, "site_orders", "uq_site_orders_tracking_token", "CREATE UNIQUE INDEX uq_site_orders_tracking_token ON site_orders (tracking_token)");
+      await ensureIndex(db, "site_orders", "uq_site_orders_request_key", "CREATE UNIQUE INDEX uq_site_orders_request_key ON site_orders (request_key)", true);
 
       await db.query(`CREATE TABLE IF NOT EXISTS site_settings (
         setting_key VARCHAR(120) PRIMARY KEY, setting_value LONGTEXT NOT NULL,
@@ -113,6 +120,7 @@ export async function ensureAdminTables() {
       await ensureColumn(db, "site_water_points", "longitude", "DECIMAL(10,7) NULL");
       await ensureColumn(db, "site_catalog_items", "photo_urls", "LONGTEXT NULL");
       await ensureColumn(db, "site_catalog_items", "in_stock", "TINYINT(1) NOT NULL DEFAULT 1");
+      await ensureMediaTable(db);
       initialized = true;
     })().finally(() => { initialization = null; });
   }
@@ -141,7 +149,7 @@ export async function getSiteVisitStats() {
 }
 
 type CustomerData = Record<string, unknown>;
-type OrderInput = { type?: string; customer?: CustomerData; items?: unknown[]; total?: number; payment?: unknown };
+type OrderInput = { type?: string; customer?: CustomerData; items?: unknown[]; total?: number; payment?: unknown; requestKey?: string };
 
 function optionalText(value: unknown, maxLength: number) {
   if (value === undefined || value === null) return null;
@@ -159,27 +167,37 @@ export async function saveOrder(order: OrderInput) {
   const itemsJson = JSON.stringify(Array.isArray(order.items) ? order.items : []);
   if (itemsJson.length > 500_000) throw new Error("Order items are too large");
   const trackingToken = randomUUID();
-  const [result] = await db.execute(
-    `INSERT INTO site_orders
-      (type, customer_name, phone, address, organization, city, district, object_type, payment, customer_comment, items_json, total, tracking_token, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Новый')`,
-    [
+  const requestKey = order.requestKey ?? null;
+  try {
+    const [result] = await db.execute(
+      `INSERT INTO site_orders
+      (type, customer_name, phone, address, organization, city, district, object_type, payment, customer_comment, items_json, total, tracking_token, request_key, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Новый')`,
+      [
       optionalText(order.type, 80) ?? "order",
       optionalText(customer.name, 255), optionalText(customer.phone, 64), optionalText(customer.address, 2000),
       optionalText(customer.organization, 255), optionalText(customer.city, 255), optionalText(customer.district, 120),
       optionalText(customer.objectType, 120), optionalText(order.payment, 120), optionalText(customer.comment, 4000),
-      itemsJson, total, trackingToken,
-    ],
-  );
-  const id = Number((result as { insertId?: number }).insertId);
-  if (!Number.isInteger(id) || id <= 0) throw new Error("Database did not return an order id");
-  return { id, trackingToken, status: "Новый" as const };
+      itemsJson, total, trackingToken, requestKey,
+      ],
+    );
+    const id = Number((result as { insertId?: number }).insertId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Database did not return an order id");
+    return { id, trackingToken, status: "Новый" as const, created: true };
+  } catch (error) {
+    // If the browser retries after losing the response, reuse the committed order.
+    if (!requestKey || (error as { code?: string }).code !== "ER_DUP_ENTRY") throw error;
+    const [rows] = await db.execute(`SELECT id, tracking_token AS trackingToken, status FROM site_orders WHERE request_key = ? LIMIT 1`, [requestKey]);
+    const existing = (rows as Array<{ id: number; trackingToken: string; status: string }>)[0];
+    if (!existing) throw error;
+    return { ...existing, id: Number(existing.id), created: false };
+  }
 }
 
-function parseOrderRow(row: Record<string, unknown>) {
+function parseOrderRow({ itemsJson, ...row }: Record<string, unknown>) {
   let items: unknown[] = [];
-  try { items = JSON.parse(String(row.itemsJson || "[]")) as unknown[]; } catch { /* Keep a malformed legacy row readable. */ }
-  return { ...row, items };
+  try { const parsed: unknown = JSON.parse(String(itemsJson || "[]")); if (Array.isArray(parsed)) items = parsed.filter((item) => item && typeof item === "object"); } catch { /* Keep a malformed legacy row readable. */ }
+  return { ...row, id: Number(row.id), total: Number(row.total ?? 0), items };
 }
 
 export async function listOrders() {
@@ -329,7 +347,9 @@ export async function saveCatalogItem(item: { id: string; categoryId: string; ti
   await ensureAdminTables();
   const db = getPool();
   if (!db) throw new Error("Database is not available");
-  await db.execute(`INSERT INTO site_catalog_items (id, category_id, title, description, price, price_text, unit, tone, photo_url, photo_urls, in_stock, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) ON DUPLICATE KEY UPDATE category_id=VALUES(category_id), title=VALUES(title), description=VALUES(description), price=VALUES(price), price_text=VALUES(price_text), unit=VALUES(unit), tone=VALUES(tone), photo_url=VALUES(photo_url), photo_urls=VALUES(photo_urls), in_stock=VALUES(in_stock), deleted=0`, [item.id, item.categoryId, item.title, item.description ?? "", item.price ?? 0, item.priceText ?? null, item.unit ?? "за штуку", item.tone ?? "product-blue", item.photoUrl ?? null, JSON.stringify(item.photoUrls ?? (item.photoUrl ? [item.photoUrl] : [])), item.inStock === false ? 0 : 1]);
+  const photos: string[] = [];
+  for (const photo of item.photoUrls ?? (item.photoUrl ? [item.photoUrl] : [])) photos.push(await storePhotoReference(db, photo));
+  await db.execute(`INSERT INTO site_catalog_items (id, category_id, title, description, price, price_text, unit, tone, photo_url, photo_urls, in_stock, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) ON DUPLICATE KEY UPDATE category_id=VALUES(category_id), title=VALUES(title), description=VALUES(description), price=VALUES(price), price_text=VALUES(price_text), unit=VALUES(unit), tone=VALUES(tone), photo_url=VALUES(photo_url), photo_urls=VALUES(photo_urls), in_stock=VALUES(in_stock), deleted=0`, [item.id, item.categoryId, item.title, item.description ?? "", item.price ?? 0, item.priceText ?? null, item.unit ?? "за штуку", item.tone ?? "product-blue", photos[0] ?? null, JSON.stringify(photos), item.inStock === false ? 0 : 1]);
 }
 
 export async function deleteCatalogItem(id: string) {
@@ -366,7 +386,9 @@ export async function savePartnerStore(store: PartnerStoreInput) {
   await ensureAdminTables();
   const db = getPool();
   if (!db) throw new Error("Database is not available");
-  const fields = [store.name.trim(), store.city.trim(), store.address.trim(), store.photoUrl || null,
+  const photos: string[] = [];
+  for (const photo of (store.photoUrl ?? "").split("|||").map((photo) => photo.trim()).filter(Boolean)) photos.push(await storePhotoReference(db, photo));
+  const fields = [store.name.trim(), store.city.trim(), store.address.trim(), photos.join("|||") || null,
     store.latitude ?? null, store.longitude ?? null, store.mapLabel?.trim() || null];
   if (store.id) {
     await db.execute(`UPDATE site_partner_stores SET name=?, locality=?, address=?, photo_data=?, latitude=?, longitude=?, map_label=? WHERE id=?`, [...fields, store.id]);

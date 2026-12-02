@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, MapPin, Pencil, Plus, Trash2, X } from "lucide-react";
+import { compressPhoto, uploadPhoto } from "@/lib/sitePhotos";
 
 export type PartnerStore = {
   id: number;
@@ -16,41 +17,12 @@ type PartnerDraft = Omit<PartnerStore, "id">;
 
 const emptyDraft: PartnerDraft = { name: "", city: "", address: "", photoUrl: "", latitude: "", longitude: "", mapLabel: "" };
 const PHOTO_SEP = "|||";
-const MAX_PHOTO_BYTES = 1_500_000;
-const MAX_PHOTO_PAYLOAD_BYTES = 3_200_000;
-const dataUrlBytes = (value: string) => { const base64 = value.split(",", 2)[1] ?? ""; return Math.ceil((base64.length * 3) / 4) - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0); };
 
 const parsePhotos = (raw?: string | number | null): string[] =>
   typeof raw === "string" ? raw.split(PHOTO_SEP).map((s) => s.trim()).filter(Boolean) : [];
 
 const hasCoordinates = (store: PartnerStore) =>
   Number.isFinite(Number(store.latitude)) && Number.isFinite(Number(store.longitude)) && store.latitude != null && store.longitude != null;
-
-const compressImageFile = (file: File): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Не удалось прочитать фотографию."));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("Не удалось обработать изображение."));
-      img.onload = () => {
-        const maxSide = 1000;
-        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          resolve(typeof reader.result === "string" ? reader.result : "");
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", 0.78));
-      };
-      img.src = typeof reader.result === "string" ? reader.result : "";
-    };
-    reader.readAsDataURL(file);
-  });
 
 function PartnerMap({
   stores,
@@ -164,7 +136,7 @@ export function PartnerStoresPublicSection() {
       .finally(() => {
         if (alive) setLoaded(true);
       });
-    const timer = window.setInterval(() => { void fetch("/api/partners").then((response) => response.ok ? response.json() : []).then((data) => { if (alive && Array.isArray(data)) { setStores(data); writeLocalStores(data); } }).catch(() => undefined); }, 15000);
+    const timer = window.setInterval(() => { void fetch("/api/partners").then((response) => response.ok ? response.json() : null).then((data) => { if (alive && Array.isArray(data)) { setStores(data); writeLocalStores(data); } }).catch(() => undefined); }, 15000);
     return () => {
       window.clearInterval(timer);
       alive = false;
@@ -245,17 +217,19 @@ export function PartnerStoresPublicSection() {
 }
         
 export function PartnerStoresAdminPanel() {
-  const [stores, setStores] = useState<PartnerStore[]>([]);
+  const [stores, setStores] = useState<PartnerStore[]>(() => readLocalStores());
   const [draft, setDraft] = useState<PartnerDraft>(emptyDraft);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [processingPhotos, setProcessingPhotos] = useState(false);
+  // Synchronous guards also cover clicks before React commits the disabled state.
+  const busyRef = useRef(false);
+  const processingPhotosRef = useRef(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [geocoding, setGeocoding] = useState(false);
 
   const loadStores = useCallback(async () => {
-    const localItems = readLocalStores();
-    setStores(localItems);
     try {
       const response = await fetch("/api/admin/partners");
       if (response.ok) {
@@ -299,12 +273,13 @@ export function PartnerStoresAdminPanel() {
 
 
   const editStore = (store: PartnerStore) => {
+    if (busyRef.current || processingPhotosRef.current) return;
     setEditingId(store.id);
     setDraft({
       name: store.name,
       city: store.city,
       address: store.address,
-      photoUrl: store.photoUrl ?? "",
+      photoUrl: parsePhotos(store.photoUrl).slice(0, 2).join(PHOTO_SEP),
       latitude: store.latitude == null ? "" : String(store.latitude),
       longitude: store.longitude == null ? "" : String(store.longitude),
       mapLabel: store.mapLabel ?? "",
@@ -314,6 +289,7 @@ export function PartnerStoresAdminPanel() {
   };
 
   const clearForm = () => {
+    if (busyRef.current || processingPhotosRef.current) return;
     setEditingId(null);
     setDraft(emptyDraft);
     setError("");
@@ -321,33 +297,41 @@ export function PartnerStoresAdminPanel() {
   };
 
   const selectPhotos = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    const files = Array.from(fileList).slice(0, 2);
-    for (const file of files) {
-      if (!file.type.startsWith("image/")) {
-        setError("Загрузите файлы изображений.");
-        return;
-      }
-    }
+    if (!fileList || fileList.length === 0 || busyRef.current || processingPhotosRef.current) return;
+    const existing = parsePhotos(draft.photoUrl).slice(0, 2);
+    const capacity = existing.length === 2 ? 2 : 2 - existing.length;
+    const selectedFiles = Array.from(fileList);
+    const files = selectedFiles.slice(0, capacity);
+    processingPhotosRef.current = true;
+    setProcessingPhotos(true);
     try {
       setError("");
-      const compressed = await Promise.all(files.map(compressImageFile));
-      if (compressed.some((photo) => dataUrlBytes(photo) > MAX_PHOTO_BYTES) || compressed.some((photo) => dataUrlBytes(photo) > MAX_PHOTO_BYTES) || [...parsePhotos(draft.photoUrl), ...compressed].reduce((sum, photo) => sum + dataUrlBytes(photo), 0) > MAX_PHOTO_PAYLOAD_BYTES) throw new Error("Фотография слишком большая. Сожмите её до разрешённого размера (до 1.5 МБ) перед загрузкой");
-      const existing = parsePhotos(draft.photoUrl);
-      const merged = [...existing, ...compressed].slice(0, 4);
+      const compressed: string[] = [];
+      for (const file of files) compressed.push(await compressPhoto(file));
+      // At capacity, selection explicitly replaces the first one or both slots.
+      const merged = existing.length === 2
+        ? [...compressed, ...existing.slice(compressed.length)]
+        : [...existing, ...compressed];
       setDraft((current) => ({ ...current, photoUrl: merged.join(PHOTO_SEP) }));
+      setNotice(selectedFiles.length > files.length ? "Можно добавить не более 2 фотографий. Лишние файлы не выбраны." : "");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Не удалось обработать фотографию.");
+    } finally {
+      processingPhotosRef.current = false;
+      setProcessingPhotos(false);
     }
   };
 
   const removePhotoAt = (index: number) => {
+    if (busyRef.current || processingPhotosRef.current) return;
     const next = parsePhotos(draft.photoUrl).filter((_, idx) => idx !== index);
     update("photoUrl", next.join(PHOTO_SEP));
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (busyRef.current || processingPhotosRef.current || geocoding) return;
+    busyRef.current = true;
     setBusy(true);
     setError("");
     setNotice("");
@@ -355,29 +339,57 @@ export function PartnerStoresAdminPanel() {
     const longitude = draft.longitude === "" ? null : Number(draft.longitude);
     if (latitude == null || longitude == null || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
       setError("Выберите точку на карте или укажите обе координаты.");
+      busyRef.current = false;
       setBusy(false);
       return;
     }
     try {
+      const photos = parsePhotos(draft.photoUrl).slice(0, 2);
+      // Existing URLs are returned without network. Only data URLs are sent as binary,
+      // one at a time; do not write partner fields until every photo has uploaded.
+      for (let index = 0; index < photos.length; index++) {
+        photos[index] = await uploadPhoto(photos[index]);
+        // Keep successful upload references for retries if a later file/field save fails.
+        setDraft((current) => ({ ...current, photoUrl: photos.join(PHOTO_SEP) }));
+      }
+      const savedDraft = { ...draft, photoUrl: photos.join(PHOTO_SEP), latitude, longitude };
       const response = await fetch(editingId ? ("/api/admin/partners/" + editingId) : "/api/admin/partners", {
         method: editingId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...draft, latitude, longitude }),
+        body: JSON.stringify(savedDraft),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "Не удалось сохранить магазин-партнёр.");
-      const refreshed = await fetch("/api/partners");
-      const serverItems = await refreshed.json();
-      if (!refreshed.ok || !Array.isArray(serverItems)) throw new Error("Магазин сохранён, но список не удалось обновить.");
-      writeLocalStores(serverItems);
-      setStores(serverItems);
-      window.dispatchEvent(new Event("istochnik-partners-updated"));
-      setNotice(editingId ? "Изменения сохранены." : "Магазин-партнёр добавлен на сайт.");
+      if (!response.ok) throw new Error(typeof result?.error === "string" ? result.error : "Не удалось сохранить магазин-партнёр.");
+      const successNotice = editingId ? "Изменения сохранены." : "Магазин-партнёр добавлен на сайт.";
+      // A successful field response is final even if the subsequent refresh fails.
+      const savedId = editingId ?? Number(result?.id);
+      if (Number.isInteger(savedId) && savedId > 0) {
+        const savedStore: PartnerStore = { ...savedDraft, id: savedId };
+        const localItems = stores.some((store) => store.id === savedId)
+          ? stores.map((store) => store.id === savedId ? savedStore : store)
+          : [...stores, savedStore];
+        setStores(localItems);
+        writeLocalStores(localItems);
+        window.dispatchEvent(new Event("istochnik-partners-updated"));
+      }
+      setNotice(successNotice);
       setEditingId(null);
       setDraft(emptyDraft);
+      try {
+        const refreshed = await fetch("/api/partners");
+        if (!refreshed.ok) throw new Error();
+        const serverItems: unknown = await refreshed.json();
+        if (!Array.isArray(serverItems)) throw new Error();
+        writeLocalStores(serverItems);
+        setStores(serverItems);
+        window.dispatchEvent(new Event("istochnik-partners-updated"));
+      } catch {
+        setNotice(successNotice + " Список не удалось обновить. Нажмите «Обновить» позже; повторно сохранять не нужно.");
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Не удалось сохранить магазин-партнёр.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -434,6 +446,7 @@ export function PartnerStoresAdminPanel() {
         </p>
       )}
       <form className="partner-admin-form" onSubmit={submit}>
+        <fieldset disabled={busy || processingPhotos} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <div className="partner-form-grid">
           <label className="admin-field">
             <span>Название магазина</span>
@@ -501,10 +514,10 @@ export function PartnerStoresAdminPanel() {
           </label>
         </div>
         <label className="partner-photo-upload">
-          <span>{draftPhotos.length ? `Добавить ещё фото (${draftPhotos.length}/2)` : "Загрузить фото магазина и бочки (до 2 шт.)"}</span>
+          <span>{processingPhotos ? "Обрабатываем фотографии…" : draftPhotos.length === 2 ? "Заменить первое фото (или оба при выборе двух файлов) — 2/2" : draftPhotos.length ? `Добавить ещё фото (${draftPhotos.length}/2)` : "Загрузить фото магазина и бочки (до 2 шт.)"}</span>
           <input
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             multiple
             onChange={(event) => {
               void selectPhotos(event.target.files);
@@ -527,8 +540,8 @@ export function PartnerStoresAdminPanel() {
         <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}><button className="button button-ghost" type="button" onClick={() => void geocodeAddress()} disabled={geocoding}>{geocoding ? "Ищем координаты…" : "Определить координаты по адресу"}</button><small style={{ color: "#64748b" }}>После автопоиска координаты можно скорректировать вручную.</small></div>
         <PartnerMap stores={stores} selectedPoint={selectedPoint} onSelectPoint={selectMapPoint} />
         <div className="partner-form-actions">
-          <button className="button button-primary" type="submit" disabled={busy}>
-            {editingId ? (
+          <button className="button button-primary" type="submit" disabled={busy || processingPhotos || geocoding}>
+            {busy ? "Сохраняем…" : processingPhotos ? "Обрабатываем фото…" : editingId ? (
               "Сохранить изменения"
             ) : (
               <>
@@ -542,6 +555,7 @@ export function PartnerStoresAdminPanel() {
             </button>
           )}
         </div>
+        </fieldset>
       </form>
       <div className="partner-admin-list">
         <h3>Точки на сайте ({stores.length})</h3>
@@ -570,6 +584,7 @@ export function PartnerStoresAdminPanel() {
                   <button
                     className="text-button"
                     type="button"
+                    disabled={busy || processingPhotos}
                     onClick={() => editStore(store)}
                     aria-label={`Редактировать ${store.name}`}
                   >
@@ -578,6 +593,7 @@ export function PartnerStoresAdminPanel() {
                   <button
                     className="text-button danger"
                     type="button"
+                    disabled={busy || processingPhotos}
                     onClick={() => void removeStore(store)}
                     aria-label={`Удалить ${store.name}`}
                   >

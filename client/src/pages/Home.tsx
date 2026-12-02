@@ -1,5 +1,7 @@
 import { FormEvent, type ElementType, useEffect, useMemo, useRef, useState } from "react";
 import logoImage from "@/assets/Logo-pg.png";
+import AboutGallery from "@/components/AboutGallery";
+import { compressPhoto, uploadPhoto } from "@/lib/sitePhotos";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -221,14 +223,14 @@ const products = categories.flatMap((category) => category.products);
 const waterPoints: WaterPoint[] = [
   { id: 0, address: "ул. Кирова, 105", landmark: "Главный цех и розлив · напротив поликлиники", top: "47%", left: "52%", hours: "Пн–Пт 9:00–18:00", latitude: 47.7626250, longitude: 29.0023060 },
   { id: 1, address: "ул. Вальченко, 39/1", landmark: "возле круглосуточного магазина", top: "23%", left: "38%", hours: "24/7", latitude: 47.7595307, longitude: 28.9872821 },
-  { id: 2, address: "ул. Вальченко, 27А", landmark: "напротив 10-й школы, за Хайтеком", top: "38%", left: "57%", hours: "24/7", latitude: 47.78045, longitude: 29.01380 },
+  { id: 2, address: "ул. Вальченко, 27А", landmark: "возле бани", top: "38%", left: "57%", hours: "24/7", latitude: 47.78045, longitude: 29.01380 },
   { id: 3, address: "ул. Вальченко, 13", landmark: "рынок, бутик «Цветы»", top: "58%", left: "29%", hours: "24/7", latitude: 47.7558498, longitude: 28.9906082 },
   { id: 4, address: "ул. Вальченко, 45Б", landmark: "ТЦ «Кедр», кафе «Уау»", top: "18%", left: "73%", hours: "24/7", latitude: 47.7819, longitude: 29.0068 },
   { id: 5, address: "ул. Мичурина, 27А", landmark: "33-й магазин, круглосуточный", top: "72%", left: "59%", hours: "24/7", latitude: 47.7617692, longitude: 29.0087383 },
   { id: 6, address: "ул. Победы, 23", landmark: "магазин «Благода»", top: "77%", left: "20%", hours: "24/7", latitude: 47.7706475, longitude: 29.0003235 },
   { id: 7, address: "ул. Юбилейная, 69", landmark: "продуктовый магазин", top: "45%", left: "43%", hours: "24/7", latitude: 47.7784276, longitude: 28.9996075 },
   { id: 8, address: "ул. Юбилейная, 53", landmark: "за Сбербанком, бывший «Свежачок»", top: "32%", left: "20%", hours: "24/7", latitude: 47.7772842, longitude: 29.0009746 },
-  { id: 9, address: "ул. Вершигоры, 107", landmark: "магазин «Ника» / «Благода»", top: "52%", left: "74%", hours: "24/7", latitude: 47.78620, longitude: 29.01750 },
+  { id: 9, address: "ул. Вершигоры, 107", landmark: "ТЦ «Ника»", top: "52%", left: "74%", hours: "24/7", latitude: 47.757671, longitude: 29.037305 },
   { id: 10, address: "ул. Вершигоры, 121А", landmark: "круглосуточный магазин", top: "83%", left: "78%", hours: "24/7", latitude: 47.78950, longitude: 29.01890 },
   { id: 11, address: "ул. Маяковского, 5", landmark: "магазин «Бегемот»", top: "12%", left: "48%", hours: "24/7", latitude: 47.7669666, longitude: 28.9982955 },
   { id: 12, address: "ул. Индустриальная, 10", landmark: "автомойка", top: "64%", left: "46%", hours: "24/7", latitude: 47.7733817, longitude: 29.0224765 },
@@ -286,10 +288,6 @@ const dataUrlBytes = (value: string) => {
   const base64 = value.split(",", 2)[1] ?? "";
   return Math.ceil((base64.length * 3) / 4) - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0);
 };
-const compressCatalogImage = (file: File): Promise<string> => new Promise((resolve, reject) => {
-  const reader = new FileReader(); reader.onerror = () => reject(new Error("Не удалось прочитать фото."));
-  reader.onload = () => { const image = new Image(); image.onerror = () => reject(new Error("Не удалось обработать фото.")); image.onload = () => { const scale = Math.min(1, 1200 / Math.max(image.width, image.height)); const canvas = document.createElement("canvas"); canvas.width = Math.max(1, Math.round(image.width * scale)); canvas.height = Math.max(1, Math.round(image.height * scale)); const ctx = canvas.getContext("2d"); if (!ctx) return reject(new Error("Не удалось сжать фото.")); ctx.drawImage(image, 0, 0, canvas.width, canvas.height); resolve(canvas.toDataURL("image/jpeg", 0.78)); }; image.src = String(reader.result ?? ""); }; reader.readAsDataURL(file);
-});
 const defaultPromoText = "Акция: вода 19 л по 30 руб. от 3 бутылей!";
 const defaultPromoDetails = "30 руб./шт. — вода 19 л с доставкой при заказе от 3 бутылей на один адрес.\n35 руб./шт. — вода 19 л с доставкой с обменом тары при заказе 1–2 бутылей.\nГрафик: Пн–Пт 9:00–18:00, Сб 10:00–16:00, Вс — выходной.";
 const defaultDeliverySchedule = "Пн–Пт 9:00–18:00, Сб 10:00–16:00, Вс — выходной";
@@ -320,7 +318,7 @@ export default function Home() {
   const [promoOpen, setPromoOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [inquiryType, setInquiryType] = useState<string | null>(null);
-  const [aboutOpen, setAboutOpen] = useState(false);const [aboutPhotoIndex, setAboutPhotoIndex] = useState<number | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [partnerOpen, setPartnerOpen] = useState<"business" | "government" | null>(null);
   const [documentGallery, setDocumentGallery] = useState<"certificates" | "protocols" | null>(null);
   const [documentPhotos, setDocumentPhotos] = useState<Record<"certificates" | "protocols", string[]>>(() => {
@@ -342,6 +340,9 @@ export default function Home() {
   const [adminPassword, setAdminPassword] = useState("");
   const [adminTab, setAdminTab] = useState<"home" | "orders" | "reviews" | "partners">("home");
   const [incomingOrders, setIncomingOrders] = useState<IncomingOrder[]>([]);
+  const [incomingOrdersError, setIncomingOrdersError] = useState("");
+  const [ordersReady, setOrdersReady] = useState(false);
+  const ordersLoading = useRef(false);
   const [adminReviews, setAdminReviews] = useState<SiteReview[]>([]);
   const [reviewFilter, setReviewFilter] = useState<"all" | ReviewModerationStatus>("all");
   const [reviewBusyIds, setReviewBusyIds] = useState<number[]>([]);
@@ -354,6 +355,8 @@ export default function Home() {
   const [newProductPrice, setNewProductPrice] = useState("");
   const [newProductDescription, setNewProductDescription] = useState("");
   const [newProductPhotos, setNewProductPhotos] = useState<string[]>([]);
+  const [productBusy, setProductBusy] = useState(false);
+  const [productError, setProductError] = useState("");
   const [newProductInStock, setNewProductInStock] = useState(true);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [newProductCategory, setNewProductCategory] = useState(categories[0].id);
@@ -362,6 +365,10 @@ export default function Home() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [orderDone, setOrderDone] = useState(false);
   const [orderSending, setOrderSending] = useState(false);
+  const lastOrderAttempt = useRef<{ payload: string; key: string } | null>(null);
+  const sendingOrder = useRef(false);
+  const [inquiryState, setInquiryState] = useState<"idle" | "sending" | "saved">("idle");
+  const [inquiryError, setInquiryError] = useState("");
   const [customerProfile, setCustomerProfile] = useState<CustomerProfile>(() => { try { return JSON.parse(localStorage.getItem("istochnik-customer-profile") ?? "{}") as CustomerProfile; } catch { return { name: "", phone: "", address: "" }; } });
   const [orderHistory, setOrderHistory] = useState<ActiveOrder[]>(() => { try { return JSON.parse(localStorage.getItem("istochnik-order-history") ?? "[]") as ActiveOrder[]; } catch { return []; } });
   const [activeOrder, setActiveOrder] = useState<ActiveOrder | null>(() => { try { return JSON.parse(localStorage.getItem("istochnik-active-order") ?? "null") as ActiveOrder | null; } catch { return null; } });
@@ -378,6 +385,8 @@ export default function Home() {
   const [pendingOrderCount, setPendingOrderCount] = useState(0);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [desktopNotifications, setDesktopNotifications] = useState(() => typeof Notification !== "undefined" && Notification.permission === "granted");
+  const orderNotificationSettings = useRef({ soundEnabled, desktopNotifications });
+  orderNotificationSettings.current = { soundEnabled, desktopNotifications };
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [siteVisitStats, setSiteVisitStats] = useState<SiteVisitStats>({ todayViews: 0, todayUnique: 0, totalViews: 0 });
   const knownOrderIds = useRef<Set<number>>(new Set());
@@ -392,12 +401,12 @@ export default function Home() {
   const journalRecord = maintenanceRows.find((row) => row.pointId === journalPoint?.id) ?? maintenanceRows[0];
 
   useEffect(() => {
-    localStorage.setItem("istochnik-document-photos", JSON.stringify(documentPhotos));
+    try { localStorage.setItem("istochnik-document-photos", JSON.stringify(documentPhotos)); } catch { /* Optional local cache. */ }
   }, [documentPhotos]);
   useEffect(() => { initializeMetaPixel(metaPixelId); }, [metaPixelId]);
-  useEffect(() => { localStorage.setItem("istochnik-customer-profile", JSON.stringify(customerProfile)); }, [customerProfile]);
-  useEffect(() => { localStorage.setItem("istochnik-order-history", JSON.stringify(orderHistory.slice(0, 10))); }, [orderHistory]);
-  useEffect(() => { if (activeOrder) localStorage.setItem("istochnik-active-order", JSON.stringify(activeOrder)); }, [activeOrder]);
+  useEffect(() => { try { localStorage.setItem("istochnik-customer-profile", JSON.stringify(customerProfile)); } catch { /* Optional local cache. */ } }, [customerProfile]);
+  useEffect(() => { try { localStorage.setItem("istochnik-order-history", JSON.stringify(orderHistory.slice(0, 10))); } catch { /* Optional local cache. */ } }, [orderHistory]);
+  useEffect(() => { try { if (activeOrder) localStorage.setItem("istochnik-active-order", JSON.stringify(activeOrder)); } catch { /* Optional local cache. */ } }, [activeOrder]);
   useEffect(() => { if (activeOrder) setOrderDone(true); }, [activeOrder?.id]);
   useEffect(() => {
     if (!activeOrder?.trackingToken) return;
@@ -438,10 +447,10 @@ export default function Home() {
     return () => { window.clearInterval(timer); events.close(); };
   }, [activeOrder?.trackingToken]);
   useEffect(() => {
-    localStorage.setItem("istochnik-additional-points", JSON.stringify(additionalPoints));
+    try { localStorage.setItem("istochnik-additional-points", JSON.stringify(additionalPoints)); } catch { /* Optional local cache. */ }
   }, [additionalPoints]);
   useEffect(() => {
-    localStorage.setItem("istochnik-extra-products", JSON.stringify(extraProducts));
+    try { localStorage.setItem("istochnik-extra-products", JSON.stringify(extraProducts)); } catch { /* Optional local cache. */ }
   }, [extraProducts]);
   useEffect(() => {
     void fetch("/api/reviews").then((response) => response.ok ? response.json() : []).then((data) => {
@@ -452,8 +461,8 @@ export default function Home() {
   useEffect(() => {
     const syncSiteData = () => fetch("/api/site-data").then((response) => response.json()).then((data) => {
       if (Array.isArray(data.points) && data.points.length) setAdditionalPoints((current) => [...current, ...data.points.filter((point: WaterPoint) => !current.some((existing) => existing.id === point.id)).map((point: WaterPoint) => ({ ...point, latitude: Number(point.latitude), longitude: Number(point.longitude) }))]);
-      if (Array.isArray(data.catalog) && data.catalog.length) setExtraProducts((current) => {
-        const next = { ...current } as Record<string, Product[]>;
+      if (Array.isArray(data.catalog)) setExtraProducts(() => {
+        const next: Record<string, Product[]> = {};
         for (const item of data.catalog) {
           const product: Product = { id: item.id, title: item.title, description: item.description ?? "", price: Number(item.price ?? 0), priceText: item.priceText ?? undefined, unit: item.unit ?? "за штуку", photoUrl: item.photoUrl ?? undefined, photoUrls: Array.isArray(item.photoUrls) ? item.photoUrls : (typeof item.photoUrls === "string" ? (() => { try { return JSON.parse(item.photoUrls); } catch { return []; } })() : []), inStock: item.inStock !== 0, icon: ShoppingBag, tone: item.tone ?? "product-blue" };
           next[item.categoryId] = [...(next[item.categoryId] ?? []).filter((existing) => existing.id !== product.id), product];
@@ -478,11 +487,11 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (window.location.pathname === "/admin") void openAdminPanel();
+    if (window.location.pathname.replace(/\/$/, "") === "/admin") void openAdminPanel();
   }, []);
 
   useEffect(() => {
-    if (localStorage.getItem(adminRememberKey) !== "1") return;
+    try { if (localStorage.getItem(adminRememberKey) !== "1") return; } catch { return; }
     void fetch("/api/admin/session").then((response) => response.json()).then((data) => {
       if (!data.authenticated) {
         localStorage.removeItem(adminRememberKey);
@@ -497,18 +506,19 @@ export default function Home() {
 
   useEffect(() => {
     if (!adminAuthenticated) return;
-    const events = new EventSource("/api/admin/orders/events");
-    events.onmessage = (event) => {
-      try {
-        const message = JSON.parse(event.data) as { type?: string };
-        if (message.type === "orders-changed") void loadIncomingOrders();
-        else if (message.type === "reviews-changed") void loadAdminReviews();
-      } catch { void loadIncomingOrders(); void loadAdminReviews(); }
-    };
-    const orderRefresh = window.setInterval(() => void loadIncomingOrders(), 5000);
-    const statsRefresh = window.setInterval(() => void loadSiteVisitStats(), 15000);
-    return () => { events.close(); window.clearInterval(orderRefresh); window.clearInterval(statsRefresh); };
+    // Poll TiDB through stateless requests; Vercel instances do not share event emitters.
+    const refresh = () => { void loadIncomingOrders(); };
+    refresh();
+    const orderRefresh = window.setInterval(refresh, 5000);
+    const statsRefresh = window.setInterval(() => { void loadSiteVisitStats(); void loadAdminReviews(); }, 15000);
+    window.addEventListener("focus", refresh);
+    return () => { window.removeEventListener("focus", refresh); window.clearInterval(orderRefresh); window.clearInterval(statsRefresh); };
   }, [adminAuthenticated]);
+
+  useEffect(() => {
+    setInquiryState("idle");
+    setInquiryError("");
+  }, [inquiryType, partnerOpen]);
 
   useEffect(() => {
     const captureInstallPrompt = (event: Event) => { event.preventDefault(); setInstallPrompt(event as InstallPromptEvent); };
@@ -557,22 +567,27 @@ export default function Home() {
     }));
   };
 
-  const openMessengerLinks = (text: string) => {
-    const encoded = encodeURIComponent(text);
-    window.open(`https://t.me/istochnic_ribnitsa?text=${encoded}`, "_blank", "noopener,noreferrer");
-  };
-
-  const messengerUrls = (text: string) => {
-    const encoded = encodeURIComponent(text);
-    return {
-      telegram: `https://t.me/istochnic_ribnitsa?text=${encoded}`,
-      viber: `viber://chat?number=%2B37377707094&text=${encoded}`,
-      whatsapp: `https://wa.me/37377707094?text=${encoded}`,
-    };
+  const submitOrder = async (payload: Record<string, unknown>) => {
+    const serialized = JSON.stringify(payload);
+    if (lastOrderAttempt.current?.payload !== serialized) lastOrderAttempt.current = { payload: serialized, key: crypto.randomUUID() };
+    let response: Response;
+    try {
+      response = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, requestKey: lastOrderAttempt.current.key }) });
+    } catch {
+      throw new Error("Сайт не получил подтверждение. Проверьте соединение и повторите отправку.");
+    }
+    const result = await response.json().catch(() => ({})) as { accepted?: boolean; orderId?: number; trackingToken?: string; status?: IncomingOrder["status"]; error?: string };
+    if (!response.ok || !result.accepted || !Number.isSafeInteger(result.orderId) || !result.trackingToken) {
+      throw new Error(result.error ?? "Сайт не получил подтверждение. Повторите отправку.");
+    }
+    lastOrderAttempt.current = null;
+    return { id: result.orderId!, trackingToken: result.trackingToken, status: result.status ?? "Новый" };
   };
 
   const handleOrder = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (sendingOrder.current || !cart.length) return;
+    sendingOrder.current = true;
     setOrderSending(true);
     setOrderSendError("");
     const form = new FormData(event.currentTarget);
@@ -583,29 +598,26 @@ export default function Home() {
       total: cartTotal,
     };
     try {
-      const response = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      const result = await response.json().catch(() => ({})) as { accepted?: boolean; orderId?: number; trackingToken?: string; error?: string };
-      if (!response.ok || !result.accepted || !Number.isInteger(result.orderId) || !result.trackingToken) {
-        throw new Error(result.error ?? "Не удалось отправить заказ. Корзина сохранена — попробуйте ещё раз.");
-      }
-      trackMetaLead(metaPixelId);
+      const result = await submitOrder(payload);
       const saved: ActiveOrder = {
-        id: result.orderId!, trackingToken: result.trackingToken, type: "order",
+        ...result, type: "order",
         customerName: String(payload.customer.name ?? ""), phone: String(payload.customer.phone ?? ""),
         address: String(payload.customer.address ?? ""), items: payload.items, total: payload.total,
-        status: "Новый", createdAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
       };
       setActiveOrder(saved);
       setOrderHistory((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
       setCustomerProfile({ name: String(payload.customer.name ?? ""), phone: String(payload.customer.phone ?? ""), address: String(payload.customer.address ?? "") });
-      previousCustomerStatus.current = "Новый";
+      previousCustomerStatus.current = saved.status;
       setReviewSent(false);
       setReviewText("");
       setOrderDone(true);
       setCart([]);
+      try { trackMetaLead(metaPixelId); } catch { /* Analytics must not affect an accepted order. */ }
     } catch (error) {
       setOrderSendError(error instanceof Error ? error.message : "Не удалось отправить заказ. Проверьте соединение и попробуйте ещё раз.");
     } finally {
+      sendingOrder.current = false;
       setOrderSending(false);
     }
   };
@@ -634,34 +646,32 @@ export default function Home() {
     }
   };
 
+  const sendInquiry = async (payload: Record<string, unknown>) => {
+    if (sendingOrder.current || inquiryState === "saved") return;
+    sendingOrder.current = true;
+    setInquiryState("sending");
+    setInquiryError("");
+    try {
+      await submitOrder(payload);
+      setInquiryState("saved");
+    } catch (error) {
+      setInquiryError(error instanceof Error ? error.message : "Не удалось отправить заявку. Попробуйте ещё раз.");
+      setInquiryState("idle");
+    } finally {
+      sendingOrder.current = false;
+    }
+  };
+
   const handleInquiry = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    openMessengerLinks(`Заявка с сайта «Источник жизни»\nИмя: ${form.get("inquiryName")}\nТелефон: ${form.get("inquiryPhone")}\nКомментарий: ${form.get("inquiryComment") ?? "—"}`);
-    try {
-      await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-        type: inquiryType,
-        customer: { name: form.get("inquiryName"), phone: form.get("inquiryPhone"), objectType: form.get("objectType"), comment: form.get("inquiryComment") },
-        items: [], total: 0,
-      }) });
-    } finally {
-      setInquiryType(null);
-    }
+    await sendInquiry({ type: inquiryType, customer: { name: form.get("inquiryName"), phone: form.get("inquiryPhone"), objectType: form.get("objectType"), comment: form.get("inquiryComment") }, items: [], total: 0 });
   };
 
   const handlePartnerInquiry = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    openMessengerLinks(`Партнёрская заявка «Источник жизни»\nИмя: ${form.get("partnerName")}\nОрганизация: ${form.get("partnerOrganization")}\nГород/село: ${form.get("partnerCity")}\nТелефон: ${form.get("partnerPhone")}\nКомментарий: ${form.get("partnerComment") ?? "—"}`);
-    try {
-      await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-        type: partnerOpen === "business" ? "partner-business" : "government-institution",
-        customer: { name: form.get("partnerName"), organization: form.get("partnerOrganization"), city: form.get("partnerCity"), phone: form.get("partnerPhone"), comment: form.get("partnerComment") },
-        items: [], total: 0,
-      }) });
-    } finally {
-      setPartnerOpen(null);
-    }
+    await sendInquiry({ type: partnerOpen === "business" ? "partner-business" : "government-institution", customer: { name: form.get("partnerName"), organization: form.get("partnerOrganization"), city: form.get("partnerCity"), phone: form.get("partnerPhone"), comment: form.get("partnerComment") }, items: [], total: 0 });
   };
 
   const uploadDocumentPhotos = (kind: "certificates" | "protocols", files: FileList | null) => {
@@ -738,31 +748,44 @@ export default function Home() {
   };
 
   const loadSiteVisitStats = async () => {
-    const response = await fetch("/api/admin/stats");
-    if (!response.ok) return;
-    setSiteVisitStats(await response.json() as SiteVisitStats);
+    try {
+      const response = await fetch("/api/admin/stats");
+      if (response.ok) setSiteVisitStats(await response.json() as SiteVisitStats);
+    } catch { /* Keep the last successful values. */ }
   };
 
   const loadIncomingOrders = async () => {
+    if (ordersLoading.current) return;
+    ordersLoading.current = true;
     try {
-      const response = await fetch("/api/admin/orders");
-      if (!response.ok) return;
+      const response = await fetch("/api/admin/orders", { cache: "no-store" });
+      if (response.status === 401) throw new Error("Сеанс закончился. Войдите в админ-панель снова.");
+      if (!response.ok) throw new Error("Не удалось загрузить заказы. Список обновится автоматически.");
       const orders = await response.json() as IncomingOrder[];
+      if (!Array.isArray(orders)) throw new Error("Не удалось прочитать список заказов.");
       const freshOrders = orders.filter((order) => order.status === "Новый" && !knownOrderIds.current.has(order.id));
-      if (adminAuthenticated && orderListLoaded.current && freshOrders.length > 0) {
-        if (soundEnabled) playNotificationSound();
-        if (desktopNotifications && typeof Notification !== "undefined") {
-          const order = freshOrders[0];
-          const items = (order.items ?? []).map((item) => `${item.title ?? "Товар"} × ${item.quantity ?? 1}`).join(", ") || "Состав уточняется";
-          const body = [`Имя: ${order.customerName || "—"}`, `Телефон: ${order.phone || "—"}`, `Адрес: ${order.address || "—"}`, `Товары: ${items}`].join("\n");
-          new Notification(`Новый заказ на ${order.total} руб.! — Источник жизни`, { body, tag: `istochnik-new-order-${order.id}` });
-        }
-      }
+      const shouldNotify = orderListLoaded.current && freshOrders.length > 0;
       knownOrderIds.current = new Set(orders.map((order) => order.id));
       orderListLoaded.current = true;
       setPendingOrderCount(orders.filter((order) => order.status === "Новый").length);
       setIncomingOrders(orders);
-    } catch { /* SSE reconnect and the periodic refresh recover temporary failures. */ }
+      setIncomingOrdersError("");
+      setOrdersReady(true);
+      if (shouldNotify) {
+        const preferences = orderNotificationSettings.current;
+        try { if (preferences.soundEnabled) playNotificationSound(); } catch { /* Browser may block audio. */ }
+        if (preferences.desktopNotifications && typeof Notification !== "undefined") {
+          const order = freshOrders[0];
+          const items = (order.items ?? []).map((item) => `${item.title ?? "Товар"} × ${item.quantity ?? 1}`).join(", ") || "Состав уточняется";
+          const body = [`Имя: ${order.customerName || "—"}`, `Телефон: ${order.phone || "—"}`, `Адрес: ${order.address || "—"}`, `Товары: ${items}`].join("\n");
+          try { new Notification(`Новый заказ на ${order.total} руб.! — Источник жизни`, { body, tag: `istochnik-new-order-${order.id}` }); } catch { /* The order is already visible in the list. */ }
+        }
+      }
+    } catch (error) {
+      setIncomingOrdersError(error instanceof Error ? error.message : "Не удалось загрузить заказы.");
+    } finally {
+      ordersLoading.current = false;
+    }
   };
 
   const loadAdminReviews = async () => { try { const response = await fetch("/api/admin/reviews"); if (response.ok) setAdminReviews(await response.json() as SiteReview[]); } catch { /* Retry on next refresh. */ } };
@@ -770,23 +793,31 @@ export default function Home() {
   const setReviewModeration = async (id: number, status: "Опубликован" | "Скрыт") => { setReviewAdminError(""); setReviewBusyIds((ids) => [...ids, id]); try { const response = await fetch(`/api/admin/reviews/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) }); const result = await response.json().catch(() => ({})) as { error?: string }; if (!response.ok) throw new Error(result.error ?? "Не удалось изменить статус отзыва."); await Promise.all([loadAdminReviews(), refreshPublicReviews()]); } catch (error) { setReviewAdminError(error instanceof Error ? error.message : "Не удалось изменить статус отзыва."); } finally { setReviewBusyIds((ids) => ids.filter((reviewId) => reviewId !== id)); } };
   const removeAdminReview = async (id: number) => { if (!window.confirm("Удалить этот отзыв без возможности восстановления?")) return; setReviewAdminError(""); setReviewBusyIds((ids) => [...ids, id]); try { const response = await fetch(`/api/admin/reviews/${id}`, { method: "DELETE" }); const result = await response.json().catch(() => ({})) as { error?: string }; if (!response.ok) throw new Error(result.error ?? "Не удалось удалить отзыв."); await Promise.all([loadAdminReviews(), refreshPublicReviews()]); } catch (error) { setReviewAdminError(error instanceof Error ? error.message : "Не удалось удалить отзыв."); } finally { setReviewBusyIds((ids) => ids.filter((reviewId) => reviewId !== id)); } };
   const openAdminPanel = async () => {
-    const response = await fetch("/api/admin/session");
-    const data = await response.json();
-    if (data.authenticated) {
-      localStorage.setItem(adminRememberKey, "1");
-      setAdminAuthenticated(true);
-      setAdminOpen(true);
-      await loadIncomingOrders();
-      await loadAdminReviews();
-      await loadSiteVisitStats();
-    } else {
-      setAdminLoginOpen(true);
+    try {
+      const response = await fetch("/api/admin/session", { cache: "no-store", signal: AbortSignal.timeout(12_000) });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (data.authenticated) {
+        try { localStorage.setItem(adminRememberKey, "1"); } catch { /* Session cookie is sufficient. */ }
+        setAdminAuthenticated(true);
+        setAdminOpen(true);
+        void loadIncomingOrders();
+        void loadAdminReviews();
+        void loadSiteVisitStats();
+        return;
+      }
+      setAdminLoginError("");
+    } catch {
+      setAdminLoginError("Не удалось проверить сеанс. Попробуйте войти.");
     }
+    setAdminLoginOpen(true);
   };
 
   const handleAdminLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const response = await fetch("/api/admin/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ login: adminLogin, password: adminPassword }) });
+    let response: Response;
+    try { response = await fetch("/api/admin/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ login: adminLogin, password: adminPassword }) }); }
+    catch { setAdminLoginError("Не удалось связаться с сайтом. Попробуйте снова."); return; }
     if (!response.ok) {
       const data = await response.json().catch(() => ({ error: "Не удалось войти" }));
       setAdminLoginError(data.error ?? "Неверный логин или пароль");
@@ -795,7 +826,7 @@ export default function Home() {
     setAdminLoginError("");
     setAdminPassword("");
     setAdminLoginOpen(false);
-    localStorage.setItem(adminRememberKey, "1");
+    try { localStorage.setItem(adminRememberKey, "1"); } catch { /* Session cookie is sufficient. */ }
     orderListLoaded.current = false;
     knownOrderIds.current = new Set();
     setAdminAuthenticated(true);
@@ -887,18 +918,45 @@ export default function Home() {
     setAdminMode("home");
   };
 
+  const selectProductPhotos = async (files: File[]) => {
+    if (!files.length || productBusy) return;
+    setProductBusy(true);
+    setProductError("");
+    try {
+      const photos: string[] = [];
+      for (const file of files.slice(0, 4)) photos.push(await compressPhoto(file));
+      setNewProductPhotos(photos);
+    } catch (error) {
+      setProductError(error instanceof Error ? error.message : "Не удалось обработать фото.");
+    } finally {
+      setProductBusy(false);
+    }
+  };
+
   const addCatalogProduct = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (newProductPhotos.some((photo) => dataUrlBytes(photo) > MAX_UPLOAD_BYTES) || newProductPhotos.reduce((sum, photo) => sum + dataUrlBytes(photo), 0) > MAX_REQUEST_PHOTO_BYTES) { setOrderSendError("Фотография слишком большая. Сожмите её до разрешённого размера (до 1.5 МБ) перед загрузкой"); return; }
-    if (!newProductTitle.trim()) return;
+    if (!newProductTitle.trim() || productBusy) return;
+    setProductBusy(true);
+    setProductError("");
     const id = editingProductId ?? `admin-${Date.now()}`;
-    const product: Product = { id, title: newProductTitle.trim(), description: newProductDescription.trim(), price: Number(newProductPrice) || 0, priceText: Number(newProductPrice) ? undefined : "Уточнить цену", unit: "за штуку", photoUrl: newProductPhotos[0], photoUrls: newProductPhotos, inStock: newProductInStock, icon: ShoppingBag, tone: "product-blue" };
-    const response = await fetch("/api/admin/catalog", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...product, categoryId: newProductCategory, icon: undefined }) });
-    if (!response.ok) { setOrderSendError("Не удалось сохранить товар в базе."); return; }
-    setExtraProducts((current) => ({ ...current, [newProductCategory]: [...(current[newProductCategory] ?? []).filter((item) => item.id !== id), product] }));
-    setNewProductTitle(""); setNewProductDescription(""); setNewProductPrice(""); setNewProductPhotos([]); setEditingProductId(null); setNewProductInStock(true); setAdminSaved(true); setAdminMode("home");
+    try {
+      const photos: string[] = [];
+      for (const photo of newProductPhotos) photos.push(await uploadPhoto(photo));
+      const product: Product = { id, title: newProductTitle.trim(), description: newProductDescription.trim(), price: Number(newProductPrice) || 0, priceText: Number(newProductPrice) ? undefined : "Уточнить цену", unit: "за штуку", photoUrl: photos[0], photoUrls: photos, inStock: newProductInStock, icon: ShoppingBag, tone: "product-blue" };
+      let response: Response;
+      try { response = await fetch("/api/admin/catalog", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...product, categoryId: newProductCategory, icon: undefined }) }); }
+      catch { throw new Error("Сайт не подтвердил сохранение товара. Проверьте соединение и попробуйте снова."); }
+      const result = await response.json().catch(() => ({})) as { ok?: boolean; error?: string };
+      if (!response.ok || !result.ok) throw new Error(result.error ?? "Не удалось сохранить товар в базе.");
+      setExtraProducts((current) => ({ ...Object.fromEntries(Object.entries(current).map(([key, items]) => [key, items.filter((item) => item.id !== id)])), [newProductCategory]: [...(current[newProductCategory] ?? []).filter((item) => item.id !== id), product] }));
+      setNewProductTitle(""); setNewProductDescription(""); setNewProductPrice(""); setNewProductPhotos([]); setEditingProductId(null); setNewProductInStock(true); setAdminSaved(true); setAdminMode("home");
+    } catch (error) {
+      setProductError(error instanceof Error ? error.message : "Не удалось сохранить товар.");
+    } finally {
+      setProductBusy(false);
+    }
   };
-  const editCatalogProduct = (product: Product, categoryId: string) => { setEditingProductId(product.id); setNewProductCategory(categoryId); setNewProductTitle(product.title); setNewProductDescription(product.description); setNewProductPrice(String(product.price)); setNewProductPhotos(product.photoUrls ?? (product.photoUrl ? [product.photoUrl] : [])); setNewProductInStock(product.inStock !== false); setAdminMode("product"); };
+  const editCatalogProduct = (product: Product, categoryId: string) => { setProductError(""); setEditingProductId(product.id); setNewProductCategory(categoryId); setNewProductTitle(product.title); setNewProductDescription(product.description); setNewProductPrice(String(product.price)); setNewProductPhotos(product.photoUrls?.length ? product.photoUrls : (product.photoUrl ? [product.photoUrl] : [])); setNewProductInStock(product.inStock !== false); setAdminMode("product"); };
 
   return (
     <div className="site-shell">{adminAuthenticated && <a className="admin-quick-link" href="/admin"><Settings2 size={15} /> Админ-панель</a>}{adminAuthenticated && pendingOrderCount > 0 && <button className="admin-notification-bell" onClick={() => { setAdminOpen(true); setAdminTab("orders"); void loadIncomingOrders(); }} aria-label="Открыть новые заказы"><Bell size={21} /><strong>{pendingOrderCount}</strong><span>Новые заказы</span></button>}
@@ -1019,7 +1077,7 @@ export default function Home() {
             <h3>Наш цех, водоматы и доставка</h3>
             <p>Работаем для жителей Рыбницы и Каменки с 2022 года. Заводской комплекс 14-ступенчатой очистки с цифровыми датчиками TDS и pH на ул. Кирова, 105, контроль по ГОСТ 32220-2013 и сеть водоматов 24/7.</p>
             <div className="document-links">
-              <button className="document-link-copy" onClick={() => setAboutOpen(true)}>О нас: технология очистки, цех и фото<small className="document-gallery-badge">14 ступеней и 10 фото</small><ExternalLink size={14} /></button>
+              <button className="document-link-copy" onClick={() => setAboutOpen(true)}>О нас: технология очистки, цех и фото<small className="document-gallery-badge">14 ступеней очистки</small><ExternalLink size={14} /></button>
               <button className="document-link-copy" onClick={() => setDocumentGallery("certificates")}><FileText size={17} /><span>Сертификаты качества<small className="document-gallery-badge">Галерея документов</small></span><ExternalLink size={14} /></button>
               <button className="document-link-copy" onClick={() => setDocumentGallery("protocols")}><FileText size={17} /><span>Протоколы анализов<small className="document-gallery-badge">Галерея документов</small></span><ExternalLink size={14} /></button>
             </div>
@@ -1050,62 +1108,10 @@ export default function Home() {
                 </ul>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px", marginTop: "18px" }}>
-                {[
-                  "/WhatsApp Image 2026-10-28 at 16.39.46.jpeg",
-                  "/WhatsApp Image 2026-10-30 at 15.45.37.jpeg",
-                  "/WhatsApp Image 2026-10-30 at 17.53.30.jpeg",
-                  "/WhatsApp Image 2026-11-03 at 17.12.57.jpeg",
-                  "/WhatsApp Image 2026-11-05 at 15.35.54.jpeg",
-                  "/WhatsApp Image 2026-11-05 at 15.35.55.jpeg",
-                  "/WhatsApp Image 2026-11-19 at 17.56.02.jpeg",
-                  "/WhatsApp Image 2026-11-26 at 16.12.21.jpeg",
-                  "/WhatsApp Image 2026-11-26 at 16.12.33.jpeg",
-                  "/78eb4c62-3ac1-4462-aef3-5727d57be8bf.png",
-   ].map((src, idx) => (               
-              <button
-                    key={idx}
-                    type="button"
-                    onClick={() => setAboutPhotoIndex(idx)}
-                    style={{ display: "block", padding: 0, background: "transparent", cursor: "pointer", borderRadius: "12px", overflow: "hidden", border: "1px solid rgba(15, 23, 42, 0.12)" }}
-                  >
-                    <img src={encodeURI(src)} alt={`Источник жизни — фото ${idx + 1}`} loading="lazy" style={{ width: "100%", height: "190px", objectFit: "cover", display: "block" }} />
-                  </button>
-                ))}
-              </div>
+              <AboutGallery />
             </div>
           </div>
         )}
-
-        {aboutPhotoIndex !== null && (() => {
-          const aboutPhotos = [
-            "/WhatsApp Image 2026-10-28 at 16.39.46.jpeg",
-            "/WhatsApp Image 2026-10-30 at 15.45.37.jpeg",
-            "/WhatsApp Image 2026-10-30 at 17.53.30.jpeg",
-            "/WhatsApp Image 2026-11-03 at 17.12.57.jpeg",
-            "/WhatsApp Image 2026-11-05 at 15.35.54.jpeg",
-            "/WhatsApp Image 2026-11-05 at 15.35.55.jpeg",
-            "/WhatsApp Image 2026-11-19 at 17.56.02.jpeg",
-            "/WhatsApp Image 2026-11-26 at 16.12.21.jpeg",
-            "/WhatsApp Image 2026-11-26 at 16.12.33.jpeg",
-            "/78eb4c62-3ac1-4462-aef3-5727d57be8bf.png",
-          ];
-          return (
-            <div className="modal-backdrop" style={{ zIndex: 1200, background: "rgba(2, 6, 23, 0.92)", flexDirection: "column", gap: "14px", padding: "16px" }} onClick={() => setAboutPhotoIndex(null)}>
-              <button type="button" onClick={() => setAboutPhotoIndex(null)} style={{ position: "fixed", top: "16px", right: "16px", width: "44px", height: "44px", borderRadius: "999px", border: "1px solid rgba(255,255,255,0.3)", background: "rgba(15,23,42,0.85)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", zIndex: 1210 }}>
-                <X size={24} />
-              </button>
-              <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: "94vw", maxHeight: "74vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <img src={encodeURI(aboutPhotos[aboutPhotoIndex])} alt={`Фото ${aboutPhotoIndex + 1}`} style={{ maxWidth: "94vw", maxHeight: "74vh", objectFit: "contain", borderRadius: "12px" }} />
-              </div>
-              <div onClick={(e) => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: "14px", color: "#fff" }}>
-                <button type="button" onClick={() => setAboutPhotoIndex((aboutPhotoIndex - 1 + aboutPhotos.length) % aboutPhotos.length)} style={{ padding: "10px 18px", borderRadius: "999px", border: "1px solid rgba(255,255,255,0.35)", background: "rgba(255,255,255,0.14)", color: "#fff", fontWeight: 600, cursor: "pointer" }}>‹ Назад</button>
-                <span style={{ fontSize: "14px", fontWeight: 600 }}>{aboutPhotoIndex + 1} / {aboutPhotos.length}</span>
-                <button type="button" onClick={() => setAboutPhotoIndex((aboutPhotoIndex + 1) % aboutPhotos.length)} style={{ padding: "10px 18px", borderRadius: "999px", border: "1px solid rgba(255,255,255,0.35)", background: "rgba(255,255,255,0.14)", color: "#fff", fontWeight: 600, cursor: "pointer" }}>Вперёд ›</button>
-              </div>
-            </div>
-          );
-        })()}  
 
 
 
@@ -1124,7 +1130,7 @@ export default function Home() {
 
       <footer className="site-footer"><div className="footer-main"><div><button className="brand footer-brand" onClick={() => scrollTo("top")}><img className="brand-logo-image" src={logoImage} alt="" /><span className="brand-copy"><strong>Источник жизни</strong><small>чистая питьевая вода</small></span></button><p>Чистая вода для Рыбницы.<br />Главный цех и розлив: ПМР, г. Рыбница,<br />ул. Кирова, 105 (напротив поликлиники)</p></div><div className="footer-col"><span>Разделы</span><button onClick={() => scrollTo("delivery")}>Доставка</button><button onClick={() => scrollTo("waterpoints")}>Водоматы</button><button onClick={() => scrollTo("quality")}>14 ступеней</button></div><div className="footer-col"><span>Заказы и связь</span><a href="tel:+37377707094">+373 777 070 94</a><a href="tel:+37368496857">068 496 857</a><a href={`mailto:${adminEmail}`}>{adminEmail}</a><small>Рыбница, ул. Кирова, 105<br />напротив поликлиники</small><div className="footer-socials"><a href="https://t.me/istochnic_ribnitsa" target="_blank" rel="noreferrer" aria-label="Telegram"><Send size={14} /></a><a href="viber://chat?number=%2B37377707094" target="_blank" rel="noreferrer" aria-label="Viber"><MessageCircle size={14} /></a><a href="https://wa.me/37377707094" target="_blank" rel="noreferrer" aria-label="WhatsApp"><MessageCircle size={14} /></a><a href="https://www.instagram.com/istochnik_zhizni_rybnitsa/" target="_blank" rel="noreferrer" aria-label="Instagram"><Instagram size={14} /></a><a href="https://www.facebook.com/profile.php?id=61595567288384" target="_blank" rel="noreferrer" aria-label="Facebook"><Facebook size={14} /></a></div></div><div className="footer-col footer-admin"><span>Приложение</span><button className="text-button install-footer-button" onClick={() => void installApp()}><Download size={14} /> Установить приложение на телефон</button></div></div><div className="footer-bottom"><span>© 2026 Источник жизни</span><span>На рынке питьевой воды с 2022 года • Главный цех: г. Рыбница, ул. Кирова, 105 • Доставка по Рыбнице, Каменке и району</span><span>ГОСТ 32220-2013 · СанПиН ПМР 2.3.2.1078-09</span></div></footer>
 
-      {partnerOpen && <div className="modal-backdrop" onClick={() => setPartnerOpen(null)}><div className="support-modal partner-modal" onClick={(event) => event.stopPropagation()}><button className="close-button modal-close" onClick={() => setPartnerOpen(null)}><X size={20} /></button><div className="modal-icon">{partnerOpen === "business" ? <ShoppingBag size={25} /> : <FileText size={25} />}</div><span className="section-kicker">Партнёрское предложение</span><h2>{partnerOpen === "business" ? <>Вода для<br /><em>вашего бизнеса.</em></> : <>Льготная вода<br /><em>для учреждений.</em></>}</h2><div className="partner-copy">{partnerOpen === "business" ? <><p><strong>Для продуктовых магазинов Рыбницы, Каменки и района:</strong> бесплатная установка пищевых накопительных баков с краником объёмом 100–200 л и поставка воды в розлив под реализацию без предоплаты. Закачка выполняется сертифицированным транспортом, расчёт — по факту продажи при следующем завозе.</p><p>Для офисов, кафе и предприятий — вода 19 л, чай, кофе, сладости и кулеры. Оплата: договор, безналичный расчёт, наличные или QR-код. Предоставляем полный пакет документов: СЭС и налоговая.</p></> : <><p><strong>30 руб./шт. от 2 бутылей.</strong> Специальная льготная цена на доставку питьевой воды 19 л для госучреждений и организаций.</p><p>Официальный договор, безналичный расчёт перечислением, сертификаты качества СЭС и полный пакет закрывающих документов для бухгалтерии.</p></>}</div><p className="partner-email">Для отправки реквизитов на договор и официальных заявок: <a href={`mailto:${adminEmail}`}>{adminEmail}</a></p><form className="inquiry-form" onSubmit={handlePartnerInquiry}><label>Имя<input required name="partnerName" placeholder="Как к вам обращаться?" /></label><label>Название организации / магазина<input required name="partnerOrganization" placeholder="Организация" /></label><label>Город / село<input required name="partnerCity" placeholder="Рыбница, Каменка или район" /></label><label>Телефон<input required name="partnerPhone" placeholder="+373 777 070 94" /></label><label>Комментарий<textarea name="partnerComment" rows={2} placeholder="Объём, адрес, удобное время связи" /></label><button className="button button-primary" type="submit">Отправить в Telegram <ArrowRight size={16} /></button></form></div></div>}
+      {partnerOpen && <div className="modal-backdrop" onClick={() => setPartnerOpen(null)}><div className="support-modal partner-modal" onClick={(event) => event.stopPropagation()}><button className="close-button modal-close" onClick={() => setPartnerOpen(null)}><X size={20} /></button><div className="modal-icon">{partnerOpen === "business" ? <ShoppingBag size={25} /> : <FileText size={25} />}</div><span className="section-kicker">Партнёрское предложение</span><h2>{partnerOpen === "business" ? <>Вода для<br /><em>вашего бизнеса.</em></> : <>Льготная вода<br /><em>для учреждений.</em></>}</h2><div className="partner-copy">{partnerOpen === "business" ? <><p><strong>Для продуктовых магазинов Рыбницы, Каменки и района:</strong> бесплатная установка пищевых накопительных баков с краником объёмом 100–200 л и поставка воды в розлив под реализацию без предоплаты. Закачка выполняется сертифицированным транспортом, расчёт — по факту продажи при следующем завозе.</p><p>Для офисов, кафе и предприятий — вода 19 л, чай, кофе, сладости и кулеры. Оплата: договор, безналичный расчёт, наличные или QR-код. Предоставляем полный пакет документов: СЭС и налоговая.</p></> : <><p><strong>30 руб./шт. от 2 бутылей.</strong> Специальная льготная цена на доставку питьевой воды 19 л для госучреждений и организаций.</p><p>Официальный договор, безналичный расчёт перечислением, сертификаты качества СЭС и полный пакет закрывающих документов для бухгалтерии.</p></>}</div><p className="partner-email">Для отправки реквизитов на договор и официальных заявок: <a href={`mailto:${adminEmail}`}>{adminEmail}</a></p><form className="inquiry-form" onSubmit={handlePartnerInquiry}><label>Имя<input required name="partnerName" placeholder="Как к вам обращаться?" /></label><label>Название организации / магазина<input required name="partnerOrganization" placeholder="Организация" /></label><label>Город / село<input required name="partnerCity" placeholder="Рыбница, Каменка или район" /></label><label>Телефон<input required name="partnerPhone" placeholder="+373 777 070 94" /></label><label>Комментарий<textarea name="partnerComment" rows={2} placeholder="Объём, адрес, удобное время связи" /></label><button className="button button-primary" type="submit" disabled={inquiryState !== "idle"}>{inquiryState === "sending" ? "Отправляем…" : inquiryState === "saved" ? "Заявка отправлена" : "Отправить заявку"} <ArrowRight size={16} /></button>{inquiryState === "saved" && <small role="status">Заявка сохранена. Оператор свяжется с вами.</small>}{inquiryError && <small className="order-submit-error" role="alert">{inquiryError}</small>}</form></div></div>}
 
       {documentGallery && <div className="modal-backdrop" onClick={() => setDocumentGallery(null)}><div className="document-modal" onClick={(event) => event.stopPropagation()}><div className="category-modal-head"><div><span className="section-kicker">Галерея документов</span><h2>{documentGallery === "certificates" ? "Сертификаты качества" : "Протоколы анализов"}</h2></div><button className="close-button" onClick={() => setDocumentGallery(null)}><X size={20} /></button></div><div className="document-gallery">{documentPhotos[documentGallery].length ? documentPhotos[documentGallery].map((photo, index) => <div className="document-photo" key={photo}>{photo.startsWith("data:application/pdf") ? <object data={photo} type="application/pdf" aria-label="PDF-документ" /> : <img src={photo} alt="Скан документа" />}{adminAuthenticated && <button onClick={() => removeDocumentPhoto(documentGallery, index)}><X size={14} /></button>}</div>) : <div className="document-empty"><FileText size={30} /><strong>Документы будут добавлены через админ-панель</strong><span>Загрузите свежие сканы — они появятся в этом окне.</span></div>}</div></div></div>}
 
@@ -1134,7 +1140,7 @@ export default function Home() {
 
       {scheduleOpen && <div className="modal-backdrop" onClick={() => setScheduleOpen(false)}><div className="support-modal info-modal" onClick={(event) => event.stopPropagation()}><button className="close-button modal-close" onClick={() => setScheduleOpen(false)}><X size={20} /></button><div className="modal-icon"><Clock3 size={25} /></div><span className="section-kicker">График работы</span><h2>Когда мы<br /><em>на связи.</em></h2><div className="schedule-card"><strong>Цех и доставка</strong><span>Пн–Пт · 9:00–18:00</span><span>Сб · 10:00–16:00</span><span>Вс · выходной</span></div><div className="schedule-card is-open"><strong>Сеть водоматов</strong><span>Круглосуточно · 24/7</span></div><button className="button button-primary" onClick={() => setScheduleOpen(false)}>Закрыть <Check size={16} /></button></div></div>}
 
-      {inquiryType && <div className="modal-backdrop" onClick={() => setInquiryType(null)}><div className="support-modal inquiry-modal" onClick={(event) => event.stopPropagation()}><button className="close-button modal-close" onClick={() => setInquiryType(null)}><X size={20} /></button><div className="modal-icon"><Phone size={25} /></div><span className="section-kicker">Заявка в Telegram</span><h2>{inquiryType === "professional" ? "Расчёт системы" : "Подобрать кулер"}</h2><p>Оставьте имя и телефон — оператор свяжется с вами и уточнит наличие, модели или тип объекта.</p><form onSubmit={handleInquiry} className="inquiry-form"><label>Имя<input required name="inquiryName" placeholder="Как к вам обращаться?" /></label><label>Телефон<input required name="inquiryPhone" placeholder="+373 777 070 94" /></label>{inquiryType === "professional" && <label>Тип объекта<select name="objectType" defaultValue="Дом"><option>Дом</option><option>Квартира</option><option>Кофейня</option><option>Ресторан</option><option>Производство</option><option>Офис</option></select></label>}<label>Комментарий<textarea name="inquiryComment" rows={3} placeholder="Модель, количество людей или пожелания" /></label><button className="button button-primary" type="submit">Отправить заявку <ArrowRight size={16} /></button></form></div></div>}
+      {inquiryType && <div className="modal-backdrop" onClick={() => setInquiryType(null)}><div className="support-modal inquiry-modal" onClick={(event) => event.stopPropagation()}><button className="close-button modal-close" onClick={() => setInquiryType(null)}><X size={20} /></button><div className="modal-icon"><Phone size={25} /></div><span className="section-kicker">Заявка в Telegram</span><h2>{inquiryType === "professional" ? "Расчёт системы" : "Подобрать кулер"}</h2><p>Оставьте имя и телефон — оператор свяжется с вами и уточнит наличие, модели или тип объекта.</p><form onSubmit={handleInquiry} className="inquiry-form"><label>Имя<input required name="inquiryName" placeholder="Как к вам обращаться?" /></label><label>Телефон<input required name="inquiryPhone" placeholder="+373 777 070 94" /></label>{inquiryType === "professional" && <label>Тип объекта<select name="objectType" defaultValue="Дом"><option>Дом</option><option>Квартира</option><option>Кофейня</option><option>Ресторан</option><option>Производство</option><option>Офис</option></select></label>}<label>Комментарий<textarea name="inquiryComment" rows={3} placeholder="Модель, количество людей или пожелания" /></label><button className="button button-primary" type="submit" disabled={inquiryState !== "idle"}>{inquiryState === "sending" ? "Отправляем…" : inquiryState === "saved" ? "Заявка отправлена" : "Отправить заявку"} <ArrowRight size={16} /></button>{inquiryState === "saved" && <small role="status">Заявка сохранена. Оператор свяжется с вами.</small>}{inquiryError && <small className="order-submit-error" role="alert">{inquiryError}</small>}</form></div></div>}
 
       {cartOpen && <div className="drawer-backdrop" onClick={() => setCartOpen(false)}><aside className="cart-drawer" onClick={(event) => event.stopPropagation()}><div className="drawer-head"><div><span className="section-kicker">Ваш заказ</span><h2>Корзина <span>{cartCount}</span></h2></div><button className="close-button" onClick={() => setCartOpen(false)}><X size={20} /></button></div><div className="cart-contact-row"><a href="tel:+37377707094"><Phone size={14} /> +373 777 070 94</a><a href="https://t.me/istochnic_ribnitsa" target="_blank" rel="noreferrer"><Send size={14} /></a><a href="viber://chat?number=%2B37377707094" target="_blank" rel="noreferrer"><MessageCircle size={14} /></a><a href="https://wa.me/37377707094" target="_blank" rel="noreferrer"><MessageCircle size={14} /></a><a href="https://www.instagram.com/istochnik_zhizni_rybnitsa/" target="_blank" rel="noreferrer"><Instagram size={14} /></a><a href="https://www.facebook.com/profile.php?id=61595567288384" target="_blank" rel="noreferrer"><Facebook size={14} /></a></div>{orderDone ? <div className="order-success"><div className="success-icon"><Check size={27} /></div><h3>Заказ отправлен</h3>{activeOrder ? <div className="active-order-card"><strong>Заказ №{activeOrder.id}</strong><span className={`customer-order-status customer-order-status-${activeOrder.status === "Принят" ? "accepted" : activeOrder.status === "Отправлен" ? "sent" : activeOrder.status === "Выполнен" ? "done" : "new"}`}>{activeOrder.status === "Новый" ? "Ожидайте, ваш заказ обрабатывается." : activeOrder.status === "Принят" ? "Ваш заказ принят, ожидайте звонка курьера." : activeOrder.status === "Отправлен" ? "Ваш заказ отправлен, ожидайте курьера." : "Ваш заказ выполнен, оставьте оценку либо отзыв."}</span><a href="tel:+37377707094">Диспетчер: +373 777 070 94</a>{activeOrder.status === "Выполнен" && !reviewSent && <button className="text-button" onClick={() => setReviewDialogOpen(true)}>Оставить оценку и отзыв</button>}</div> : <p>Заказ сохранён в базе. Номер и статус появятся после ответа сервера.</p>}{activeOrder && <div className="order-contact-links"><strong>Написать дополнительный комментарий менеджеру</strong><a href="https://t.me/istochnic_ribnitsa" target="_blank" rel="noreferrer">Telegram</a><a href="viber://chat?number=%2B37377707094" target="_blank" rel="noreferrer">Viber</a><a href="https://wa.me/37377707094" target="_blank" rel="noreferrer">WhatsApp</a><a href="https://www.instagram.com/istochnik_zhizni_rybnitsa/" target="_blank" rel="noreferrer">Instagram</a><a href="https://www.facebook.com/profile.php?id=61595567288384" target="_blank" rel="noreferrer">Facebook</a></div>}<button className="button button-primary" onClick={() => { setOrderDone(false); setCartOpen(false); }}>Вернуться к покупкам</button></div> : cart.length === 0 ? <div className="empty-cart"><ShoppingBag size={42} /><h3>В корзине пока пусто</h3><p>Добавьте воду или аксессуары — мы всё подготовим.</p><button className="button button-primary" onClick={() => { setCartOpen(false); scrollTo("delivery"); }}>Выбрать воду <ArrowRight size={16} /></button></div> : <><div className="cart-items">{cart.map((item) => <div className="cart-item" key={item.id}><div className={`cart-item-icon ${item.tone}`}><item.icon size={18} /></div><div className="cart-item-info"><strong>{item.title}</strong><span>{formatPrice(item.price)} · {item.unit}</span><div className="quantity"><button onClick={() => updateQuantity(item.id, -1)}><Minus size={13} /></button><b>{item.quantity}</b><button onClick={() => updateQuantity(item.id, 1)}><Plus size={13} /></button></div></div><strong className="cart-item-total">{formatPrice(item.price * item.quantity)}</strong></div>)}</div><form className="checkout-form" onSubmit={handleOrder}>{orderHistory.length > 0 && <button type="button" className="text-button" onClick={() => { const last = orderHistory[0]; setCart(last.items?.map((item) => ({ ...(products.find((product) => product.id === (item as { id?: string }).id) ?? products[0]), quantity: item.quantity ?? 1 })) ?? []); }}>Повторить прошлый заказ</button>}<div className="checkout-total"><span>Итого</span><strong>{formatPrice(cartTotal)}</strong></div><div className="form-grid"><label>Имя<input required name="name" defaultValue={customerProfile.name} placeholder="Как к вам обращаться?" /></label><label>Телефон<input required name="phone" defaultValue={customerProfile.phone} placeholder="0 (555) 00-00-00" /></label></div><label>Район<select name="district" defaultValue="Центр"><option>Центр</option><option>Вальченко</option><option>Вершигоры</option><option>Сахкамень</option><option>Балка</option><option>Другой район</option></select></label><label>Адрес доставки<input required name="address" defaultValue={customerProfile.address} placeholder="Улица, дом, квартира" /></label><label>Оплата<select name="payment" defaultValue="Наличными курьеру / в цеху"><option>Наличными курьеру / в цеху</option><option>Перевод по реквизитам</option><option disabled>Банковский QR — скоро</option></select></label><label>Комментарий<textarea name="comment" rows={2} placeholder="Домофон, удобное время, обмен тары..." /></label><button className="button button-primary checkout-submit" type="submit" disabled={orderSending}>{orderSending ? "Отправляем..." : <>Отправить заказ <ArrowRight size={16} /></>}</button><small className="secure-note"><ShieldCheck size={14} /> Данные отправляются оператору для подтверждения заказа.</small>{orderSendError && <small className="order-submit-error" role="alert">{orderSendError}</small>}</form></>}</aside></div>}
 
@@ -1143,7 +1149,7 @@ export default function Home() {
 
       {adminLoginOpen && <div className="modal-backdrop" onClick={() => setAdminLoginOpen(false)}><div className="support-modal admin-login-modal" onClick={(event) => event.stopPropagation()}><button className="close-button modal-close" onClick={() => setAdminLoginOpen(false)}><X size={20} /></button><div className="modal-icon"><Settings2 size={24} /></div><span className="section-kicker">Закрытый раздел</span><h2>Вход в<br /><em>админку.</em></h2><form className="inquiry-form" onSubmit={handleAdminLogin}><label>Логин<input required value={adminLogin} onChange={(event) => setAdminLogin(event.target.value)} /></label><label>Пароль<input required type="password" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} /></label><button className="button button-primary" type="submit">Войти <ArrowRight size={16} /></button>{adminLoginError && <small className="admin-login-error">{adminLoginError}</small>}</form></div></div>}
 
-      {adminOpen && <div className="modal-backdrop" onClick={() => setAdminOpen(false)}><div className="support-modal admin-modal" onClick={(event) => event.stopPropagation()}><button className="close-button modal-close" onClick={() => setAdminOpen(false)}><X size={20} /></button><div className="modal-icon"><Settings2 size={24} /></div><span className="section-kicker">Командный доступ</span><h2>Управление<br /><em>сайтом.</em></h2><div className="admin-visit-stats"><article className="admin-stat-card"><strong>{siteVisitStats.todayViews.toLocaleString("ru-RU")}</strong><span>Просмотров за сегодня</span></article><article className="admin-stat-card"><strong>{siteVisitStats.todayUnique.toLocaleString("ru-RU")}</strong><span>Уникальных посетителей за сегодня</span></article><article className="admin-stat-card"><strong>{siteVisitStats.totalViews.toLocaleString("ru-RU")}</strong><span>Всего просмотров</span></article></div><div className="admin-tabs"><button className={adminTab === "home" ? "active" : ""} onClick={() => setAdminTab("home")}>Настройки сайта</button><button className={adminTab === "orders" ? "active" : ""} onClick={() => { setAdminTab("orders"); void loadIncomingOrders(); }}>Входящие заказы <b>{incomingOrders.filter((order) => order.status === "Новый").length}</b></button><button className={adminTab === "reviews" ? "active" : ""} onClick={() => { setAdminTab("reviews"); void loadAdminReviews(); }}>Отзывы и оценки <b>{adminReviews.filter((review) => (review.status ?? "На проверке") === "На проверке").length}</b></button><button className={adminTab === "partners" ? "active" : ""} onClick={() => setAdminTab("partners")}>Магазины-партнёры <b>{adminTab === "partners" ? "✓" : null}</b></button></div>{adminTab === "orders" && <div className="admin-orders-panel"><div className="admin-panel-head"><strong>Все заказы и заявки</strong><button className="text-button" onClick={() => void loadIncomingOrders()}>Обновить <ArrowRight size={14} /></button></div>{incomingOrders.length === 0 ? <p className="admin-empty">Новых заказов пока нет.</p> : incomingOrders.map((order) => <article className="admin-order" key={order.id}><div><strong>{order.customerName || "Без имени"}</strong><small>{new Date(order.createdAt).toLocaleString("ru-RU")} · {order.type}</small><small>{order.phone || "—"} · {order.address || order.organization || order.city || "—"}</small></div><div className="admin-order-items">{(order.items ?? []).map((item, index) => <span key={`${order.id}-${index}`}>{item.title} × {item.quantity}</span>)}</div><div className="admin-order-actions"><b>{Number(order.total).toLocaleString("ru-RU")} ₽</b><button className={`order-status ${order.status === "Принят" ? "accepted" : order.status === "Отправлен" ? "sent" : order.status === "Выполнен" ? "done" : "new"}`} onClick={() => void updateIncomingOrder(order.id)} disabled={order.status === "Выполнен" || pendingStatusOrderIds.includes(order.id)}>{order.status}</button></div><div className="admin-order-copy"><button type="button" className="courier-copy-button" onClick={() => void copyCourierOrder(order)}><Copy size={15} /> Скопировать для курьера</button>{courierCopyFeedback?.orderId === order.id && <small role="status" aria-live="polite" className="courier-copy-feedback">{courierCopyFeedback.message}</small>}</div></article>)}</div>}{adminTab === "reviews" && <div className="admin-orders-panel"><div className="admin-panel-head"><strong>Отзывы клиентов</strong><button className="text-button" onClick={() => void loadAdminReviews()}>Обновить <ArrowRight size={14} /></button></div>{reviewAdminError && <small className="admin-login-error" role="alert">{reviewAdminError}</small>}<label className="admin-field">Фильтр отзывов<select value={reviewFilter} onChange={(event) => setReviewFilter(event.target.value as "all" | ReviewModerationStatus)}><option value="all">Все отзывы</option><option value="На проверке">На модерации</option><option value="Опубликован">Опубликованные</option><option value="Скрыт">Скрытые</option></select></label>{adminReviews.filter((review) => reviewFilter === "all" || (review.status ?? "На проверке") === reviewFilter).length === 0 ? <p className="admin-empty">Отзывов пока нет.</p> : adminReviews.filter((review) => reviewFilter === "all" || (review.status ?? "На проверке") === reviewFilter).map((review) => <article className="admin-review" key={review.id}><div className="admin-review-heading"><strong>Заказ №{review.orderId ?? "—"}</strong><span className={`admin-review-status ${review.status === "Опубликован" ? "published" : review.status === "Скрыт" ? "hidden" : "pending"}`}>{review.status ?? "На проверке"}</span></div><div className="review-stars" aria-label={`Оценка ${review.rating} из 5`}>{"★".repeat(Math.max(1, Math.min(5, review.rating)))}</div><p>{review.text}</p><small>{review.customerName || "Покупатель"} · {new Date(review.createdAt).toLocaleString("ru-RU")}</small><div className="admin-review-actions"><button className="button button-primary" disabled={reviewBusyIds.includes(review.id)} onClick={() => void setReviewModeration(review.id, "Опубликован")}>Опубликовать на сайте</button><button className="button button-ghost" disabled={reviewBusyIds.includes(review.id)} onClick={() => void setReviewModeration(review.id, "Скрыт")}>Скрыть</button><button className="text-button" disabled={reviewBusyIds.includes(review.id)} onClick={() => void removeAdminReview(review.id)}>Удалить</button></div></article>)}</div>}{adminTab === "partners" && <PartnerStoresAdminPanel />}{adminTab === "home" && adminMode === "home" ? <><p>Управляйте сайтом и получайте уведомления о новых невыполненных заказах только на этом устройстве.</p><div className="admin-notification-tools"><button className="button button-ghost" onClick={enableNotificationSound}><Volume2 size={15} /> {soundEnabled ? "Звук включён" : "Включить/проверить звук уведомлений"}</button><button className="button button-ghost" onClick={() => void requestDesktopNotifications()}><Bell size={15} /> {desktopNotifications ? "Уведомления разрешены" : "Разрешить уведомления на рабочий стол"}</button></div><div className="admin-action-grid"><button onClick={() => setAdminMode("point")}><MapPin size={18} /><strong>Добавить новый адрес водомата</strong><small>Точка сразу появится на карте, в списке адресов и журнале</small></button><button onClick={() => setAdminMode("product")}><ShoppingBag size={18} /><strong>Добавить/редактировать товар с фото</strong><small>Выбор любого из 8 разделов каталога</small></button></div><label className="admin-field">Текст акции<input defaultValue="Вода 19 л по 30 руб. от 3 бутылей" /></label><label className="admin-field">Рабочая почта для реквизитов<input value={adminEmail} onChange={(event) => setAdminEmail(event.target.value)} type="email" /></label><label className="admin-field">Google Search Console — код подтверждения<input value={googleVerification} onChange={(event) => setGoogleVerification(event.target.value)} placeholder="Вставьте content-код или полный meta-тег" /></label><label className="admin-field">ID пикселя Meta (Facebook) — необязательно<input type="text" inputMode="numeric" maxLength={20} value={metaPixelId} onChange={(event) => setMetaPixelId(event.target.value.replace(/\D/g, "").slice(0, 20))} placeholder="Например, 123456789012345" /></label><div className="admin-doc-upload"><strong>Документы для публичных окон</strong><label className="admin-upload">Загрузить фото сертификата<input type="file" accept="image/*,.pdf" multiple onChange={(event) => uploadDocumentPhotos("certificates", event.target.files)} /></label><label className="admin-upload">Загрузить фото протокола анализов<input type="file" accept="image/*,.pdf" multiple onChange={(event) => uploadDocumentPhotos("protocols", event.target.files)} /></label><div className="admin-photo-list">{(["certificates", "protocols"] as const).flatMap((kind) => documentPhotos[kind].map((photo, index) => <div key={photo}>{photo.startsWith("data:application/pdf") ? <object data={photo} type="application/pdf" aria-label="PDF-документ" /> : <img src={photo} alt="Загруженный документ" />}<button onClick={() => removeDocumentPhoto(kind, index)}><X size={12} /></button></div>))}</div></div>{adminPhotoName && <small className="admin-saved">Выбрано фото: {adminPhotoName}</small>}{adminSaved && <small className="admin-saved">Изменения сохранены для текущего сеанса.</small>}<button className="button button-primary" onClick={saveAdminSettings}>Сохранить настройки <Check size={16} /></button><button className="text-button" onClick={async () => { await fetch("/api/admin/logout", { method: "POST" }); localStorage.removeItem(adminRememberKey); knownOrderIds.current = new Set(); setPendingOrderCount(0); setIncomingOrders([]); setAdminAuthenticated(false); setAdminOpen(false); }}>Выйти из админки</button></> : adminMode === "point" ? <form className="inquiry-form" onSubmit={addWaterPoint}><span className="section-kicker">Новый адрес водомата</span><label>Адрес<input required value={newPointAddress} onChange={(event) => setNewPointAddress(event.target.value)} placeholder="Например, ул. Кирова, 120" /></label><label>Ориентир<input value={newPointLandmark} onChange={(event) => setNewPointLandmark(event.target.value)} placeholder="Магазин, остановка или учреждение" /></label><div className="form-grid"><label>Широта<input required name="pointLatitude" type="number" step="any" min="-90" max="90" placeholder="47.768950" /></label><label>Долгота<input required name="pointLongitude" type="number" step="any" min="-180" max="180" placeholder="29.010250" /></label></div><small>Маршрут будет открыт строго по этим цифровым координатам.</small><button className="button button-primary" type="submit">Добавить точку <Check size={16} /></button><button className="text-button" type="button" onClick={() => setAdminMode("home")}>Назад</button></form> : <form className="inquiry-form" onSubmit={addCatalogProduct}><span className="section-kicker">{editingProductId ? "Редактировать товар" : "Новый товар с фото"}</span><label>Существующий товар для редактирования<select value={editingProductId ?? ""} onChange={(event) => { const id = event.target.value; const found = catalogCategories.flatMap((category) => category.products.map((item) => ({ item, categoryId: category.id }))).find(({ item }) => item.id === id); if (found) editCatalogProduct(found.item, found.categoryId); }}>{editingProductId ? null : <option value="">Новый товар</option>}{catalogCategories.flatMap((category) => category.products.map((item) => <option key={item.id} value={item.id}>{item.title}</option>))}</select></label><label>Раздел<select value={newProductCategory} onChange={(event) => setNewProductCategory(event.target.value)}>{catalogCategories.map((category) => <option key={category.id} value={category.id}>{category.title}</option>)}</select></label><label>Название<input required value={newProductTitle} onChange={(event) => setNewProductTitle(event.target.value)} placeholder="Название товара" /></label><label>Описание товара<textarea required value={newProductDescription} onChange={(event) => setNewProductDescription(event.target.value)} rows={3} placeholder="Краткое описание товара" /></label><label>Цена<input type="number" min="0" step="0.5" value={newProductPrice} onChange={(event) => setNewProductPrice(event.target.value)} placeholder="Цена в рублях" /></label><label className="admin-upload">Фото товара (до 4 шт.)<input type="file" accept="image/*" multiple onChange={(event) => { void Promise.all(Array.from(event.target.files ?? []).slice(0, 4).map(compressCatalogImage)).then((photos) => { if (photos.some((photo) => dataUrlBytes(photo) > MAX_UPLOAD_BYTES) || photos.reduce((sum, photo) => sum + dataUrlBytes(photo), 0) > MAX_REQUEST_PHOTO_BYTES) throw new Error("Фотография слишком большая. Сожмите её до разрешённого размера (до 1.5 МБ) перед загрузкой"); setNewProductPhotos(photos); }).catch((error) => setOrderSendError(error instanceof Error ? error.message : "Не удалось обработать фото.")); event.target.value = ""; }} /></label>{newProductPhotos.length > 0 && <div className="admin-photo-list">{newProductPhotos.map((photo, index) => <div key={`${photo}-${index}`}><img src={photo} alt={`Фото товара ${index + 1}`} /><button type="button" onClick={() => setNewProductPhotos((photos) => photos.filter((_, i) => i !== index))}><X size={12} /></button></div>)}</div>}<label className="admin-field"><span>Наличие</span><input type="checkbox" checked={newProductInStock} onChange={(event) => setNewProductInStock(event.target.checked)} /> В наличии</label><button className="button button-primary" type="submit">{editingProductId ? "Сохранить товар" : "Добавить товар"} <Check size={16} /></button><button className="text-button" type="button" onClick={() => setAdminMode("home")}>Назад</button></form>}</div></div>}
+      {adminOpen && <div className="modal-backdrop" onClick={() => setAdminOpen(false)}><div className="support-modal admin-modal" onClick={(event) => event.stopPropagation()}><button className="close-button modal-close" onClick={() => setAdminOpen(false)}><X size={20} /></button><div className="modal-icon"><Settings2 size={24} /></div><span className="section-kicker">Командный доступ</span><h2>Управление<br /><em>сайтом.</em></h2><div className="admin-visit-stats"><article className="admin-stat-card"><strong>{siteVisitStats.todayViews.toLocaleString("ru-RU")}</strong><span>Просмотров за сегодня</span></article><article className="admin-stat-card"><strong>{siteVisitStats.todayUnique.toLocaleString("ru-RU")}</strong><span>Уникальных посетителей за сегодня</span></article><article className="admin-stat-card"><strong>{siteVisitStats.totalViews.toLocaleString("ru-RU")}</strong><span>Всего просмотров</span></article></div><div className="admin-tabs"><button className={adminTab === "home" ? "active" : ""} onClick={() => setAdminTab("home")}>Настройки сайта</button><button className={adminTab === "orders" ? "active" : ""} onClick={() => { setAdminTab("orders"); void loadIncomingOrders(); }}>Входящие заказы <b>{incomingOrders.filter((order) => order.status === "Новый").length}</b></button><button className={adminTab === "reviews" ? "active" : ""} onClick={() => { setAdminTab("reviews"); void loadAdminReviews(); }}>Отзывы и оценки <b>{adminReviews.filter((review) => (review.status ?? "На проверке") === "На проверке").length}</b></button><button className={adminTab === "partners" ? "active" : ""} onClick={() => setAdminTab("partners")}>Магазины-партнёры <b>{adminTab === "partners" ? "✓" : null}</b></button></div>{adminTab === "orders" && <div className="admin-orders-panel"><div className="admin-panel-head"><strong>Все заказы и заявки</strong><button className="text-button" onClick={() => void loadIncomingOrders()}>Обновить <ArrowRight size={14} /></button></div>{incomingOrdersError && <small className="admin-login-error" role="alert">{incomingOrdersError}</small>}{incomingOrders.length === 0 ? (!incomingOrdersError && <p className="admin-empty">{ordersReady ? "Заказов пока нет." : "Загружаем заказы…"}</p>) : incomingOrders.map((order) => <article className="admin-order" key={order.id}><div><strong>{order.customerName || "Без имени"}</strong><small>№{order.id} · {new Date(order.createdAt).toLocaleString("ru-RU")} · {order.type}</small><small>{order.phone || "—"} · {order.address || order.organization || order.city || "—"}</small></div><div className="admin-order-items">{(order.items ?? []).map((item, index) => <span key={`${order.id}-${index}`}>{item.title} × {item.quantity}</span>)}</div><div className="admin-order-actions"><b>{Number(order.total).toLocaleString("ru-RU")} ₽</b><button className={`order-status ${order.status === "Принят" ? "accepted" : order.status === "Отправлен" ? "sent" : order.status === "Выполнен" ? "done" : "new"}`} onClick={() => void updateIncomingOrder(order.id)} disabled={order.status === "Выполнен" || pendingStatusOrderIds.includes(order.id)}>{order.status}</button></div><div className="admin-order-copy"><button type="button" className="courier-copy-button" onClick={() => void copyCourierOrder(order)}><Copy size={15} /> Скопировать для курьера</button>{courierCopyFeedback?.orderId === order.id && <small role="status" aria-live="polite" className="courier-copy-feedback">{courierCopyFeedback.message}</small>}</div></article>)}</div>}{adminTab === "reviews" && <div className="admin-orders-panel"><div className="admin-panel-head"><strong>Отзывы клиентов</strong><button className="text-button" onClick={() => void loadAdminReviews()}>Обновить <ArrowRight size={14} /></button></div>{reviewAdminError && <small className="admin-login-error" role="alert">{reviewAdminError}</small>}<label className="admin-field">Фильтр отзывов<select value={reviewFilter} onChange={(event) => setReviewFilter(event.target.value as "all" | ReviewModerationStatus)}><option value="all">Все отзывы</option><option value="На проверке">На модерации</option><option value="Опубликован">Опубликованные</option><option value="Скрыт">Скрытые</option></select></label>{adminReviews.filter((review) => reviewFilter === "all" || (review.status ?? "На проверке") === reviewFilter).length === 0 ? <p className="admin-empty">Отзывов пока нет.</p> : adminReviews.filter((review) => reviewFilter === "all" || (review.status ?? "На проверке") === reviewFilter).map((review) => <article className="admin-review" key={review.id}><div className="admin-review-heading"><strong>Заказ №{review.orderId ?? "—"}</strong><span className={`admin-review-status ${review.status === "Опубликован" ? "published" : review.status === "Скрыт" ? "hidden" : "pending"}`}>{review.status ?? "На проверке"}</span></div><div className="review-stars" aria-label={`Оценка ${review.rating} из 5`}>{"★".repeat(Math.max(1, Math.min(5, review.rating)))}</div><p>{review.text}</p><small>{review.customerName || "Покупатель"} · {new Date(review.createdAt).toLocaleString("ru-RU")}</small><div className="admin-review-actions"><button className="button button-primary" disabled={reviewBusyIds.includes(review.id)} onClick={() => void setReviewModeration(review.id, "Опубликован")}>Опубликовать на сайте</button><button className="button button-ghost" disabled={reviewBusyIds.includes(review.id)} onClick={() => void setReviewModeration(review.id, "Скрыт")}>Скрыть</button><button className="text-button" disabled={reviewBusyIds.includes(review.id)} onClick={() => void removeAdminReview(review.id)}>Удалить</button></div></article>)}</div>}{adminTab === "partners" && <PartnerStoresAdminPanel />}{adminTab === "home" && adminMode === "home" ? <><p>Управляйте сайтом и получайте уведомления о новых невыполненных заказах только на этом устройстве.</p><div className="admin-notification-tools"><button className="button button-ghost" onClick={enableNotificationSound}><Volume2 size={15} /> {soundEnabled ? "Звук включён" : "Включить/проверить звук уведомлений"}</button><button className="button button-ghost" onClick={() => void requestDesktopNotifications()}><Bell size={15} /> {desktopNotifications ? "Уведомления разрешены" : "Разрешить уведомления на рабочий стол"}</button></div><div className="admin-action-grid"><button onClick={() => setAdminMode("point")}><MapPin size={18} /><strong>Добавить новый адрес водомата</strong><small>Точка сразу появится на карте, в списке адресов и журнале</small></button><button onClick={() => setAdminMode("product")}><ShoppingBag size={18} /><strong>Добавить/редактировать товар с фото</strong><small>Выбор любого из 8 разделов каталога</small></button></div><label className="admin-field">Текст акции<input defaultValue="Вода 19 л по 30 руб. от 3 бутылей" /></label><label className="admin-field">Рабочая почта для реквизитов<input value={adminEmail} onChange={(event) => setAdminEmail(event.target.value)} type="email" /></label><label className="admin-field">Google Search Console — код подтверждения<input value={googleVerification} onChange={(event) => setGoogleVerification(event.target.value)} placeholder="Вставьте content-код или полный meta-тег" /></label><label className="admin-field">ID пикселя Meta (Facebook) — необязательно<input type="text" inputMode="numeric" maxLength={20} value={metaPixelId} onChange={(event) => setMetaPixelId(event.target.value.replace(/\D/g, "").slice(0, 20))} placeholder="Например, 123456789012345" /></label><div className="admin-doc-upload"><strong>Документы для публичных окон</strong><label className="admin-upload">Загрузить фото сертификата<input type="file" accept="image/*,.pdf" multiple onChange={(event) => uploadDocumentPhotos("certificates", event.target.files)} /></label><label className="admin-upload">Загрузить фото протокола анализов<input type="file" accept="image/*,.pdf" multiple onChange={(event) => uploadDocumentPhotos("protocols", event.target.files)} /></label><div className="admin-photo-list">{(["certificates", "protocols"] as const).flatMap((kind) => documentPhotos[kind].map((photo, index) => <div key={photo}>{photo.startsWith("data:application/pdf") ? <object data={photo} type="application/pdf" aria-label="PDF-документ" /> : <img src={photo} alt="Загруженный документ" />}<button onClick={() => removeDocumentPhoto(kind, index)}><X size={12} /></button></div>))}</div></div>{adminPhotoName && <small className="admin-saved">Выбрано фото: {adminPhotoName}</small>}{adminSaved && <small className="admin-saved">Изменения сохранены в базе.</small>}<button className="button button-primary" onClick={saveAdminSettings}>Сохранить настройки <Check size={16} /></button><button className="text-button" onClick={async () => { await fetch("/api/admin/logout", { method: "POST" }); localStorage.removeItem(adminRememberKey); knownOrderIds.current = new Set(); setPendingOrderCount(0); setIncomingOrders([]); setAdminAuthenticated(false); setAdminOpen(false); }}>Выйти из админки</button></> : adminMode === "point" ? <form className="inquiry-form" onSubmit={addWaterPoint}><span className="section-kicker">Новый адрес водомата</span><label>Адрес<input required value={newPointAddress} onChange={(event) => setNewPointAddress(event.target.value)} placeholder="Например, ул. Кирова, 120" /></label><label>Ориентир<input value={newPointLandmark} onChange={(event) => setNewPointLandmark(event.target.value)} placeholder="Магазин, остановка или учреждение" /></label><div className="form-grid"><label>Широта<input required name="pointLatitude" type="number" step="any" min="-90" max="90" placeholder="47.768950" /></label><label>Долгота<input required name="pointLongitude" type="number" step="any" min="-180" max="180" placeholder="29.010250" /></label></div><small>Маршрут будет открыт строго по этим цифровым координатам.</small><button className="button button-primary" type="submit">Добавить точку <Check size={16} /></button><button className="text-button" type="button" onClick={() => setAdminMode("home")}>Назад</button></form> : <form className="inquiry-form" onSubmit={addCatalogProduct}><span className="section-kicker">{editingProductId ? "Редактировать товар" : "Новый товар с фото"}</span><label>Существующий товар для редактирования<select value={editingProductId ?? ""} onChange={(event) => { const id = event.target.value; const found = catalogCategories.flatMap((category) => category.products.map((item) => ({ item, categoryId: category.id }))).find(({ item }) => item.id === id); if (found) editCatalogProduct(found.item, found.categoryId); }}>{editingProductId ? null : <option value="">Новый товар</option>}{catalogCategories.flatMap((category) => category.products.map((item) => <option key={item.id} value={item.id}>{item.title}</option>))}</select></label><label>Раздел<select value={newProductCategory} onChange={(event) => setNewProductCategory(event.target.value)}>{catalogCategories.map((category) => <option key={category.id} value={category.id}>{category.title}</option>)}</select></label><label>Название<input required value={newProductTitle} onChange={(event) => setNewProductTitle(event.target.value)} placeholder="Название товара" /></label><label>Описание товара<textarea required value={newProductDescription} onChange={(event) => setNewProductDescription(event.target.value)} rows={3} placeholder="Краткое описание товара" /></label><label>Цена<input type="number" min="0" step="0.5" value={newProductPrice} onChange={(event) => setNewProductPrice(event.target.value)} placeholder="Цена в рублях" /></label><label className="admin-upload">Фото товара (до 4 шт.)<input type="file" accept="image/*" multiple disabled={productBusy} onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; void selectProductPhotos(files); }} /></label>{newProductPhotos.length > 0 && <div className="admin-photo-list">{newProductPhotos.map((photo, index) => <div key={`${photo}-${index}`}><img src={photo} alt={`Фото товара ${index + 1}`} /><button type="button" onClick={() => setNewProductPhotos((photos) => photos.filter((_, i) => i !== index))}><X size={12} /></button></div>)}</div>}<label className="admin-field"><span>Наличие</span><input type="checkbox" checked={newProductInStock} onChange={(event) => setNewProductInStock(event.target.checked)} /> В наличии</label>{productError && <small className="admin-login-error" role="alert">{productError}</small>}<button className="button button-primary" type="submit" disabled={productBusy}>{productBusy ? "Обрабатываем…" : editingProductId ? "Сохранить товар" : "Добавить товар"} <Check size={16} /></button><button className="text-button" type="button" onClick={() => setAdminMode("home")}>Назад</button></form>}</div></div>}
     </div>
   );
 }
