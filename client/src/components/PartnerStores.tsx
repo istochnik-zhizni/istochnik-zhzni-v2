@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowRight, MapPin, Pencil, Plus, Trash2, X } from "lucide-react";
+import { ArrowRight, ChevronRight, MapPin, Pencil, Plus, Trash2, X } from "lucide-react";
 import { compressPhoto, uploadPhoto } from "@/lib/sitePhotos";
+import PhotoLightbox from "./PhotoLightbox";
+import "./PartnerStoresPublic.css";
 
 export type PartnerStore = {
   id: number;
@@ -112,10 +114,90 @@ const writeLocalStores = (items: PartnerStore[]) => {
   }
 };
 
+// Display-only cleanup: never write the shortened address back to a store.
+export function cleanPartnerAddress(address: string, city = ""): string {
+  const normalize = (value: string) => value.toLocaleLowerCase().replace(/^(?:г\.|с\.|город|село)\s*/u, "").trim();
+  return address
+    .split(/unit[aă]țile\s+administrativ-teritoriale/i)[0]
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part && !/^(?:(?:Нистрения|Приднестровье|Придністров['’]я|Transnistria)(?:\s*\/.*)?|MD[-\s]?\d+|Moldova|Republica Moldova|Republic of Moldova|Молдова|Республика Молдова)$/iu.test(part))
+    .filter((part) => !city.trim() || normalize(part) !== normalize(city))
+    .join(", ")
+    .replace(/[,;\s]+$/u, "")
+    .trim();
+}
+
+// Public validation is intentionally separate from the unchanged admin helper.
+export function getPartnerCoordinates(store: PartnerStore): { lat: number; lng: number } | null {
+  if (store.latitude == null || store.longitude == null || String(store.latitude).trim() === "" || String(store.longitude).trim() === "") return null;
+  const lat = Number(store.latitude);
+  const lng = Number(store.longitude);
+  return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+}
+
+type PublicMapFrame = { url: string; lat: number; lng: number };
+function PublicPartnerMap({ point }: { point: { lat: number; lng: number } | null }) {
+  const lat = point?.lat ?? 47.802894;
+  const lng = point?.lng ?? 29.005514;
+  const delta = point ? 0.012 : 0.16;
+  const bbox = `${(lng - delta).toFixed(5)},${(lat - delta).toFixed(5)},${(lng + delta).toFixed(5)},${(lat + delta).toFixed(5)}`;
+  const url = `https://openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik${point ? `&marker=${lat.toFixed(6)},${lng.toFixed(6)}` : ""}`;
+  const [frames, setFrames] = useState<PublicMapFrame[]>([{ url, lat, lng }]);
+  const [visibleUrl, setVisibleUrl] = useState(url);
+  const [loading, setLoading] = useState(true);
+  const latestUrl = useRef(url);
+
+  useEffect(() => {
+    if (latestUrl.current === url) return;
+    latestUrl.current = url;
+    if (url === visibleUrl) {
+      setFrames((current) => current.filter((frame) => frame.url === url));
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    // Keep the last displayed map until the new target is loaded. No remote JS.
+    setFrames((current) => [...current.filter((frame) => frame.url === visibleUrl), { url, lat, lng }]);
+  }, [url, lat, lng, visibleUrl]);
+
+  const previous = frames[0];
+  const target = frames[frames.length - 1];
+  const dx = Math.sign(target.lng - previous.lng) * 28;
+  const dy = Math.sign(previous.lat - target.lat) * 20;
+  return (
+    <div className="partner-target-map" aria-busy={loading}>
+      {frames.map((frame) => {
+        const visible = frame.url === visibleUrl;
+        const outgoing = visibleUrl === target.url && frame.url !== target.url;
+        return <iframe
+          key={frame.url}
+          title={visible ? "Карта выбранного магазина-партнёра" : "Загрузка карты магазина-партнёра"}
+          src={frame.url}
+          className={`partner-map-frame${visible ? " is-visible" : ""}`}
+          style={{ transform: visible ? "translate(0, 0)" : `translate(${outgoing ? -dx : dx}px, ${outgoing ? -dy : dy}px)` }}
+          aria-hidden={!visible}
+          tabIndex={visible ? 0 : -1}
+          onLoad={() => {
+            if (latestUrl.current !== frame.url) return;
+            // Two paints ensure a cached iframe also gets the entrance transition.
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              if (latestUrl.current === frame.url) { setVisibleUrl(frame.url); setLoading(false); }
+            }));
+          }}
+        />;
+      })}
+      {loading && <span className="partner-map-loading" role="status">Загружаем карту…</span>}
+    </div>
+  );
+}
+
 export function PartnerStoresPublicSection() {
   const [stores, setStores] = useState<PartnerStore[]>(() => readLocalStores());
   const [loaded, setLoaded] = useState(false);
   const [activeStoreId, setActiveStoreId] = useState<number | null>(null);
+  const [lightbox, setLightbox] = useState<{ photos: string[]; title: string; initialIndex: number } | null>(null);
+  const [mapPoint, setMapPoint] = useState<{ lat: number; lng: number } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -145,77 +227,72 @@ export function PartnerStoresPublicSection() {
     };
   }, []);
 
-  const activeStore = stores.find((item) => item.id === activeStoreId) || null;
+  const activeStore = stores.find((item) => item.id === activeStoreId) ?? stores[0] ?? null;
+  const activeCoordinates = activeStore ? getPartnerCoordinates(activeStore) : null;
+  const lat = activeCoordinates?.lat;
+  const lng = activeCoordinates?.lng;
+  useEffect(() => {
+    if (lat !== undefined && lng !== undefined) setMapPoint({ lat, lng });
+  }, [lat, lng]);
+  const photos = parsePhotos(activeStore?.photoUrl);
+  const navHref = activeStore ? activeCoordinates
+    ? ["https://yandex.ru", "maps", "?pt=" + activeCoordinates.lng + "," + activeCoordinates.lat + "&z=17&l=map"].join("/")
+    : ["https://yandex.ru", "maps", "?text=" + encodeURIComponent(activeStore.city + ", " + activeStore.address)].join("/")
+    : "";
 
   return (
-    <div className="partner-directory">
+    <div className="partner-directory partner-public-directory">
       <div className="partner-directory-heading">
         <div>
           <span className="section-kicker">Наши партнёры</span>
           <h3>Магазины-партнёры</h3>
-          <p>Адреса, фотографии и расположение партнёрских точек.</p>
+          <p>Выберите магазин, чтобы увидеть его на карте и посмотреть фотографии.</p>
         </div>
-        <span className="partner-region-label">
-          <MapPin size={15} />{" "}
-          {(() => {
-            const cities = Array.from(new Set(stores.map((s) => s.city.trim()).filter(Boolean)));
-            if (!cities.length) return "Ершово · Белочи · Каменка";
-            return cities.length <= 4 ? cities.join(" · ") : (stores.length + " точек · " + cities.length + " нас. пунктов");
-          })()}
-        </span>
+        <span className="partner-region-label"><MapPin size={15} /> {stores.length ? `${stores.length} точек` : "Наши партнёры"}</span>
       </div>
-      <div className="partner-public-map">
-        <PartnerMap stores={stores} />
-      </div>
-      {stores.length ? (
-        <div className="partner-store-grid">
-          {stores.map((store) => {
-            const photos = parsePhotos(store.photoUrl);
-            const isOpen = activeStore?.id === store.id;
-            const navHref = hasCoordinates(store)
-              ? ["https://yandex.ru", "maps", "?pt=" + Number(store.longitude) + "," + Number(store.latitude) + "&z=17&l=map"].join("/")
-              : ["https://yandex.ru", "maps", "?text=" + encodeURIComponent(store.city + ", " + store.address)].join("/");
-            return (
-              <article className="partner-store-card" key={store.id} style={{ cursor: "pointer" }} onClick={() => setActiveStoreId(isOpen ? null : store.id)}>
-                <div className="partner-store-copy" style={{ width: "100%" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px" }}>
-                    <span className="section-kicker">{store.city}</span>
-                    <span style={{ fontSize: "12px", color: "#0284c7", fontWeight: 600 }}>
-                      {isOpen ? "Скрыть фото ▲" : (photos.length ? ("Фото (" + photos.length + ") и карта ▼") : "Открыть карточку ▼")}
-                    </span>
-                  </div>
-                  <h4>{store.name}</h4>
-                  <p>{store.address}</p>
-                  {store.mapLabel && <small>{store.mapLabel}</small>}
-
-                  {isOpen && (
-                    <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #e2e8f0" }} onClick={(e) => e.stopPropagation()}>
-                      {photos.length > 0 ? (
-                        <div style={{ display: "grid", gridTemplateColumns: photos.length > 1 ? "repeat(2, 1fr)" : "1fr", gap: "8px", marginBottom: "12px" }}>
-                          {photos.map((src, i) => (
-                            <img key={i} src={src} alt={store.name + " — фото " + (i + 1)} loading="lazy" onClick={() => window.open(src, "_blank", "noopener,noreferrer")} style={{ width: "100%", height: "180px", objectFit: "cover", borderRadius: "10px", cursor: "zoom-in" }} />
-                          ))}
-                        </div>
-                      ) : (
-                        <p style={{ fontSize: "13px", color: "#64748b", marginBottom: "10px" }}>Фотографии магазина пока не добавлены.</p>
-                      )}
-                      <a href={navHref} target="_blank" rel="noreferrer" className="button button-primary" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "#ffffff", fontWeight: 600 }}>
-                        Открыть на карте <ArrowRight size={14} />
-                      </a>
-                    </div>
-                  )}
-                </div>
-              </article>
-            );
-          })}
+      <div className="partner-public-layout">
+        <div className="partner-compact-list">
+          <div className="partner-list-heading"><strong>Магазины-партнёры</strong><span>{stores.length}</span></div>
+          {stores.length ? <ol className="partner-list-scroll" aria-label="Выберите магазин-партнёр">
+            {stores.map((store, index) => <li key={store.id}>
+              <button
+                type="button"
+                className={`partner-list-row${activeStore?.id === store.id ? " is-selected" : ""}`}
+                aria-pressed={activeStore?.id === store.id}
+                aria-controls="partner-selected-card"
+                onClick={() => setActiveStoreId(store.id)}
+              >
+                <span className="partner-list-number">{String(index + 1).padStart(2, "0")}</span>
+                <span className="partner-list-copy"><strong>{store.name}</strong><small>{store.city}</small><span>{cleanPartnerAddress(store.address, store.city) || "Адрес уточняется"}</span></span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </li>)}
+          </ol> : <p className="partner-list-empty">{loaded ? "Список магазинов-партнёров обновляется." : "Загружаем магазины…"}</p>}
         </div>
-      ) : loaded ? (
-        <div className="partner-empty">Список магазинов-партнёров обновляется.</div>
-      ) : null}
+        <div className="partner-map-and-card">
+          <div className="partner-public-map"><PublicPartnerMap point={mapPoint} /></div>
+          {activeStore && <article className="partner-store-card partner-selected-card" id="partner-selected-card" aria-label={`Выбранный магазин: ${activeStore.name}`}>
+            <div className="partner-store-copy">
+              <span className="section-kicker">{activeStore.city}</span>
+              <h4>{activeStore.name}</h4>
+              <p>{cleanPartnerAddress(activeStore.address, activeStore.city) || "Адрес уточняется"}</p>
+              {!activeCoordinates && <p className="partner-coordinate-notice" role="status">Координаты магазина пока не указаны. Используйте поиск по адресу.</p>}
+              {photos.length ? <div className="partner-selected-photos">
+                {photos.map((src, index) => <button type="button" key={`${index}-${src}`} className="partner-photo-button" onClick={() => setLightbox({ photos, title: activeStore.name, initialIndex: index })} aria-label={`Открыть фото ${index + 1} магазина ${activeStore.name}`}>
+                  <img src={src} alt={`${activeStore.name} — фото ${index + 1}`} loading="lazy" />
+                  <span>Фото {index + 1} · Увеличить</span>
+                </button>)}
+              </div> : <p className="partner-no-photos">Фотографии магазина пока не добавлены.</p>}
+              <a href={navHref} target="_blank" rel="noreferrer" className="button button-primary partner-route-link">Открыть на карте <ArrowRight size={14} /></a>
+            </div>
+          </article>}
+        </div>
+      </div>
+      {lightbox && <PhotoLightbox {...lightbox} onClose={() => setLightbox(null)} />}
     </div>
   );
 }
-        
+
 export function PartnerStoresAdminPanel() {
   const [stores, setStores] = useState<PartnerStore[]>(() => readLocalStores());
   const [draft, setDraft] = useState<PartnerDraft>(emptyDraft);

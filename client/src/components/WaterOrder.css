@@ -1,0 +1,10 @@
+.water-promo-hint { color: var(--teal); font-size: 10px; line-height: 1.4; margin-top: 3px; }
+.quantity button:disabled { opacity: .4; cursor: not-allowed; }
+.cart-remove-item { align-self: flex-start; margin: 3px 0 8px; padding: 3px 0; border: 0; background: transparent; color: var(--ink-soft); font-size: 10px; text-decoration: underline; cursor: pointer; }
+.cart-remove-item:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
+.water-container-choice { margin: 3px 0; padding: 12px; border: 1px solid var(--teal); border-radius: 12px; background: white; min-width: 0; }
+.water-container-choice legend { padding: 0 5px; color: var(--ink); font-size: 12px; font-weight: 800; }
+.checkout-form .water-container-choice label { display: flex; flex-direction: row; align-items: flex-start; gap: 9px; padding: 9px 0; font-size: 11px; line-height: 1.5; cursor: pointer; }
+.checkout-form .water-container-choice input[type="radio"] { width: 17px; height: 17px; flex: 0 0 17px; margin: 1px 0 0; padding: 0; accent-color: var(--teal); }
+.water-container-choice small { display: block; margin-top: 7px; color: var(--ink-soft); font-size: 10px; line-height: 1.6; font-weight: 400; }
+.water-container-cost { display: flex; justify-content: space-between; gap: 10px; color: var(--ink-soft); font-size: 11px; }

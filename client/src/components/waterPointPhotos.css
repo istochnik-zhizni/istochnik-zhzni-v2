@@ -1,0 +1,31 @@
+.point-photo-admin-card {
+  margin-top: 7px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.point-photo-admin-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  border-radius: 12px;
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.point-photo-admin-toggle > span { flex: 1; min-width: 0; }
+.point-photo-admin-toggle > svg { flex: none; color: var(--teal); }
+.point-photo-admin-toggle[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.point-photo-admin-toggle strong { display: block; font-size: 12px; }
+.point-photo-admin-toggle small { color: var(--ink-soft); font-size: 10px; }
+.point-photo-admin-toggle > small { white-space: nowrap; }
+.point-photo-admin-toggle:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.point-photo-editor { padding: 3px 10px 10px; }
+.point-photo-editor .admin-photo-list { margin-block: 9px; }
+.point-photo-editor-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.point-photo-editor-actions button:disabled,
+.point-photo-admin-toggle:disabled { opacity: .65; cursor: not-allowed; }

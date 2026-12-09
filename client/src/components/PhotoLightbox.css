@@ -1,0 +1,21 @@
+.photo-lightbox-backdrop { z-index: 100; background: rgba(5, 18, 28, .88); }
+.photo-lightbox { position: fixed; z-index: 101; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(1100px, calc(100% - 32px)); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; border: 1px solid rgba(255,255,255,.18); border-radius: 18px; padding: 16px; color: #fff; background: #102430; box-shadow: 0 24px 90px rgba(0,0,0,.4); outline: none; }
+.photo-lightbox-header { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; }
+.photo-lightbox-title { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+.photo-lightbox-control { width: 48px; height: 48px; flex: 0 0 48px; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.4); border-radius: 50%; color: #fff; background: rgba(16,36,48,.9); cursor: pointer; }
+.photo-lightbox-control:hover { background: #17627e; }
+.photo-lightbox-control:focus-visible { outline: 3px solid #70d9f6; outline-offset: 3px; }
+.photo-lightbox-stage { position: relative; min-height: 120px; display: grid; place-items: center; flex: 1 1 auto; min-width: 0; overflow: hidden; touch-action: pan-y pinch-zoom; }
+.photo-lightbox-stage img { display: block; max-width: 100%; max-height: calc(100dvh - 180px); width: auto; height: auto; object-fit: contain; border-radius: 8px; user-select: none; }
+.photo-lightbox-previous, .photo-lightbox-next { position: absolute; top: 50%; transform: translateY(-50%); }
+.photo-lightbox-previous { left: 8px; }
+.photo-lightbox-next { right: 8px; }
+.photo-lightbox-counter { flex: 0 0 auto; margin: 12px 0 0; text-align: center; font-size: 13px; color: #c5d9e3; }
+.photo-lightbox-error { margin: 48px 56px; text-align: center; color: #d5e5ed; }
+@media (max-width: 520px) {
+  .photo-lightbox { width: calc(100% - 16px); max-height: calc(100dvh - 16px); padding: 10px; border-radius: 12px; }
+  .photo-lightbox-title { font-size: 15px; }
+  .photo-lightbox-stage img { max-height: calc(100dvh - 160px); }
+  .photo-lightbox-previous { left: 3px; }
+  .photo-lightbox-next { right: 3px; }
+}
