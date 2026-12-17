@@ -6,6 +6,7 @@ export type TelegramOrderInput = {
   total?: unknown;
 };
 type ContactMethod = "Viber" | "Telegram" | "WhatsApp" | "Звонок";
+type HttpsUrl = `https://${string}`;
 const ADMIN_URL = "https://istochnikzhizni.com/admin";
 const TIMEOUT_MS = 5_000;
 
@@ -13,16 +14,18 @@ function text(value: unknown): string {
   return typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
 }
 
-// Bound the encoded HTML, not only the source text. Never cut an entity or emoji.
-function html(value: unknown, limit: number): string {
-  const source = text(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+// Retain ordinary punctuation, but strip control codes and keep Unicode well-formed.
+function plainText(value: unknown, limit: number): string {
+  const source = text(value)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .replace(/[\uD800-\uDFFF]/gu, "\uFFFD");
+  if (source.length <= limit) return source;
   let result = "";
   for (const char of source) {
-    const escaped = char === "&" ? "&amp;" : char === "<" ? "&lt;" : char === ">" ? "&gt;" : char === '"' ? "&quot;" : char === "'" ? "&#39;" : char;
-    if (result.length + escaped.length > limit - 1) return result + "…";
-    result += escaped;
+    if (result.length + char.length >= limit) break;
+    result += char;
   }
-  return result;
+  return result + "…";
 }
 
 export function normalizeOrderPhone(value: unknown): string | null {
@@ -65,35 +68,32 @@ export function buildTelegramOrderMessage(order: TelegramOrderInput, orderId: nu
   }).trim();
   const contact = contactMethod(customer, userComment);
   const phone = normalizeOrderPhone(customer.phone);
-  const adminUrl = `${ADMIN_URL}?order=${encodeURIComponent(String(orderId))}`;
-  const contactUrl = phone && contact.method === "Telegram" ? `https://t.me/${phone}`
+  const adminUrl: HttpsUrl = `${ADMIN_URL}?order=${encodeURIComponent(String(orderId))}`;
+  // For Viber, a phone call, or an invalid number, keep only the HTTPS admin button.
+  const contactUrl: HttpsUrl = phone && contact.method === "Telegram" ? `https://t.me/${phone}`
     : phone && contact.method === "WhatsApp" ? `https://wa.me/${phone.slice(1)}` : adminUrl;
   const items = (Array.isArray(order.items) ? order.items : []).slice(0, 30).map((value) => {
     const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
-    return `${text(item.title).slice(0, 100) || "Товар"} × ${text(item.quantity).slice(0, 20) || "—"}`;
+    return `${plainText(item.title, 100) || "Товар"} × ${plainText(item.quantity, 20) || "—"}`;
   }).join("\n");
   const total = Number(order.total ?? 0);
-  // Per-section encoded limits keep the entire valid HTML below Telegram's
-  // 4096-character limit, even before entity parsing. Full details stay in admin.
+  // Per-section limits keep the entire plain message below Telegram's 4096 limit.
+  const commentText = plainText(userComment, 650);
   const message = [
-    `<b>🆕 НОВЫЙ ЗАКАЗ #${orderId} | #${contact.method}</b>`,
-    `Имя: ${html(customer.name, 160) || "—"}`,
-    // Telegram inline buttons do not support tel:/viber: protocols. For those
-    // methods use the authenticated order page, where the operator can call.
-    `${contactUrl === adminUrl ? "Телефон в заказе" : "Телефон"}: <a href="${contactUrl}">${html(phone ?? customer.phone, 80) || "—"}</a>`,
+    `🆕 НОВЫЙ ЗАКАЗ #${orderId} | #${contact.method}`,
+    `Имя: ${plainText(customer.name, 160) || "—"}`,
+    `Телефон: ${plainText(phone ?? customer.phone, 80) || "—"}`,
     `Способ связи: ${contact.specified ? contact.method : "Не указан — позвонить по телефону"}`,
-    `Адрес: ${html(customer.address, 400) || "—"}`,
-    `Район: ${html(customer.district, 160) || "—"}`,
-    `Товары / количество:\n${html(items, 1_000) || "—"}`,
-    `Тара 19 л / обмен:\n${html(bottleNotes.join("\n"), 650) || "Не указано"}`,
-    ...(userComment ? [`Комментарий клиента:\n${html(userComment, 650)}`] : []),
-    `<b>Итого: ${Number.isFinite(total) ? html(total.toLocaleString("ru-RU", { maximumFractionDigits: 2 }), 80) : "—"} руб.</b>`,
-    `<a href="${adminUrl}">Полный заказ в админке</a>`,
+    `Адрес: ${plainText(customer.address, 400) || "—"}`,
+    `Район: ${plainText(customer.district, 160) || "—"}`,
+    `Товары / количество:\n${plainText(items, 1_000) || "—"}`,
+    `Тара 19 л / обмен:\n${plainText(bottleNotes.join("\n"), 650) || "Не указано"}`,
+    ...(commentText ? [`Комментарий клиента:\n${commentText}`] : []),
+    `Итого: ${Number.isFinite(total) ? plainText(total.toLocaleString("ru-RU", { maximumFractionDigits: 2 }), 80) : "—"} руб.`,
   ].join("\n\n");
   const contactLabel = contact.method === "Telegram" ? "Написать в Telegram" : "Написать в WhatsApp";
   return {
     text: message,
-    parse_mode: "HTML" as const,
     link_preview_options: { is_disabled: true },
     reply_markup: { inline_keyboard: [
       ...(contactUrl !== adminUrl ? [[{ text: contactLabel, url: contactUrl }]] : []),
@@ -102,8 +102,8 @@ export function buildTelegramOrderMessage(order: TelegramOrderInput, orderId: nu
   };
 }
 
-function logAlert(orderId: number, outcome: string, details: { status?: number; apiCode?: number } = {}) {
-  // Never log URLs, token, chat id, customer data, response descriptions, or errors.
+function logAlert(orderId: number, outcome: string, details: { status?: number; apiCode?: number; description?: string } = {}) {
+  // Log Telegram's description, not the outgoing payload, raw response, or fetch error.
   console.info("[TelegramOrderAlert]", { orderId, outcome, ...details });
 }
 
@@ -121,11 +121,23 @@ export async function sendTelegramOrderAlert(order: TelegramOrderInput, orderId:
       signal,
       redirect: "error",
     });
-    if (!response.ok) { logAlert(orderId, "http_error", { status: response.status }); return; }
-    const body: unknown = await response.json();
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch (error) {
+      if (response.ok || signal.aborted) throw error;
+      // A proxy may reply with non-JSON. Still keep the HTTP status for diagnosis.
+    }
     const result = body && typeof body === "object" ? body as Record<string, unknown> : {};
-    if (result.ok !== true) {
-      logAlert(orderId, "api_error", typeof result.error_code === "number" && Number.isSafeInteger(result.error_code) ? { apiCode: result.error_code } : {});
+    if (!response.ok || result.ok !== true) {
+      const description = typeof result.description === "string"
+        ? result.description.replaceAll(token, "[скрыто]").replaceAll(encodeURIComponent(token), "[скрыто]").replaceAll(chatId, "[скрыто]")
+        : undefined;
+      logAlert(orderId, response.ok ? "api_error" : "http_error", {
+        ...(response.ok ? {} : { status: response.status }),
+        ...(typeof result.error_code === "number" && Number.isSafeInteger(result.error_code) ? { apiCode: result.error_code } : {}),
+        ...(description === undefined ? {} : { description }),
+      });
       return;
     }
     logAlert(orderId, "sent");
