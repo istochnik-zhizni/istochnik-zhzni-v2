@@ -102,45 +102,102 @@ export function buildTelegramOrderMessage(order: TelegramOrderInput, orderId: nu
   };
 }
 
-function logAlert(orderId: number, outcome: string, details: { status?: number; apiCode?: number; description?: string } = {}) {
+function logAlert(orderId: number, outcome: string, details: { status?: number; apiCode?: number; description?: string; resolvedChatId?: number } = {}) {
   // Log Telegram's description, not the outgoing payload, raw response, or fetch error.
   console.info("[TelegramOrderAlert]", { orderId, outcome, ...details });
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? value as Record<string, unknown> : {};
+}
+
+async function telegramRequest(token: string, method: "sendMessage" | "getUpdates", payload: Record<string, unknown>, signal: AbortSignal) {
+  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+    redirect: "error",
+  });
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (error) {
+    if (response.ok || signal.aborted) throw error;
+    // A proxy may reply with non-JSON. Still keep the HTTP status for diagnosis.
+  }
+  const data = record(body);
+  return {
+    ok: response.ok && data.ok === true,
+    httpOk: response.ok,
+    status: response.status,
+    apiCode: typeof data.error_code === "number" && Number.isSafeInteger(data.error_code) ? data.error_code : undefined,
+    description: typeof data.description === "string" ? data.description : undefined,
+    result: data.result,
+  };
+}
+
+function logTelegramFailure(orderId: number, reply: Awaited<ReturnType<typeof telegramRequest>>, secrets: string[], prefix = "") {
+  let description = reply.description;
+  for (const secret of secrets) {
+    if (secret) description = description?.replaceAll(secret, "[скрыто]").replaceAll(encodeURIComponent(secret), "[скрыто]");
+  }
+  logAlert(orderId, `${prefix}${reply.httpOk ? "api_error" : "http_error"}`, {
+    ...(reply.httpOk ? {} : { status: reply.status }),
+    ...(reply.apiCode === undefined ? {} : { apiCode: reply.apiCode }),
+    ...(description === undefined ? {} : { description }),
+  });
+}
+
+function confirmedPrivateChats(updates: unknown, linkSecret: string) {
+  const chats = new Set<number>();
+  if (!Array.isArray(updates)) return chats;
+  for (const update of updates) {
+    const message = record(record(update).message);
+    const chat = record(message.chat);
+    const from = record(message.from);
+    // A public /start and group commands must never authorize access to order data.
+    if (message.text === `/start ${linkSecret}` && chat.type === "private" && from.id === chat.id && from.is_bot === false
+        && typeof chat.id === "number" && Number.isSafeInteger(chat.id) && chat.id > 0) {
+      chats.add(chat.id);
+    }
+  }
+  return chats;
 }
 
 export async function sendTelegramOrderAlert(order: TelegramOrderInput, orderId: number): Promise<void> {
   let signal: AbortSignal | undefined;
   try {
-    const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-    const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
-    if (!token || !chatId) { logAlert(orderId, "skipped_missing_config"); return; }
+    const token = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? "";
+    const chatId = process.env.TELEGRAM_CHAT_ID?.trim() ?? "";
+    const linkSecret = process.env.TELEGRAM_CHAT_LINK_SECRET?.trim() ?? "";
+    const canDiscoverChat = /^[A-Za-z0-9_-]{43,64}$/.test(linkSecret);
+    if (!token || (!chatId && !canDiscoverChat)) { logAlert(orderId, "skipped_missing_config"); return; }
     signal = AbortSignal.timeout(TIMEOUT_MS);
-    const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, ...buildTelegramOrderMessage(order, orderId) }),
-      signal,
-      redirect: "error",
-    });
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch (error) {
-      if (response.ok || signal.aborted) throw error;
-      // A proxy may reply with non-JSON. Still keep the HTTP status for diagnosis.
+    const payload = buildTelegramOrderMessage(order, orderId);
+    const secrets = [token, linkSecret, chatId];
+    if (chatId) {
+      const primary = await telegramRequest(token, "sendMessage", { chat_id: chatId, ...payload }, signal);
+      if (primary.ok) { logAlert(orderId, "sent"); return; }
+      logTelegramFailure(orderId, primary, secrets);
+      // Retry only after a definite rejection. A timeout or unknown error may have delivered the message.
+      if (!(primary.status === 400 || (primary.httpOk && primary.apiCode === 400))
+          || !/^(?:bad request:\s*)?chat not found[.!]?$/i.test(primary.description?.trim() ?? "")) return;
     }
-    const result = body && typeof body === "object" ? body as Record<string, unknown> : {};
-    if (!response.ok || result.ok !== true) {
-      const description = typeof result.description === "string"
-        ? result.description.replaceAll(token, "[скрыто]").replaceAll(encodeURIComponent(token), "[скрыто]").replaceAll(chatId, "[скрыто]")
-        : undefined;
-      logAlert(orderId, response.ok ? "api_error" : "http_error", {
-        ...(response.ok ? {} : { status: response.status }),
-        ...(typeof result.error_code === "number" && Number.isSafeInteger(result.error_code) ? { apiCode: result.error_code } : {}),
-        ...(description === undefined ? {} : { description }),
-      });
-      return;
+    if (!canDiscoverChat) { logAlert(orderId, "fallback_not_configured"); return; }
+
+    // Read one queued batch without advancing the bot's offset or altering its update subscriptions.
+    const updates = await telegramRequest(token, "getUpdates", { limit: 100, timeout: 0 }, signal);
+    if (!updates.ok) { logTelegramFailure(orderId, updates, secrets, "updates_"); return; }
+    const chats = confirmedPrivateChats(updates.result, linkSecret);
+    if (chats.size > 1) { logAlert(orderId, "fallback_chat_ambiguous"); return; }
+    const resolvedChatId = chats.values().next().value;
+    if (resolvedChatId === undefined || String(resolvedChatId) === chatId) {
+      logAlert(orderId, "fallback_chat_not_found"); return;
     }
-    logAlert(orderId, "sent");
+    const fallback = await telegramRequest(token, "sendMessage", { chat_id: String(resolvedChatId), ...payload }, signal);
+    if (!fallback.ok) { logTelegramFailure(orderId, fallback, [...secrets, String(resolvedChatId)], "fallback_"); return; }
+    logAlert(orderId, "sent_via_fallback", { resolvedChatId });
   } catch {
     logAlert(orderId, signal?.aborted ? "timeout" : "request_failed");
   }
