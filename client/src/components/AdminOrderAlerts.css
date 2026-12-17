@@ -1,0 +1,26 @@
+.admin-modal .admin-order-alert {
+  border: 1px solid #0b7890;
+  border-radius: 12px;
+  background: #effbff;
+  color: #123e50;
+  padding: 14px;
+  margin: 16px 0;
+  display: grid;
+  gap: 10px;
+}
+.admin-modal .admin-order-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.admin-modal .admin-order-alert a { color: #075f78; font-weight: 700; text-decoration: underline; }
+.admin-modal .admin-alert-help { display: block; margin: 10px 0; font-size: 12px; line-height: 1.5; }
+.admin-modal .admin-order[data-highlighted="true"] {
+  outline: 3px solid #0b7890;
+  outline-offset: 3px;
+  background: #effbff;
+}
+.admin-modal .admin-order { scroll-margin-block: 24px; }
+.admin-modal .admin-order-target-status { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.admin-modal .admin-order-phone { color: inherit; text-decoration: underline; }

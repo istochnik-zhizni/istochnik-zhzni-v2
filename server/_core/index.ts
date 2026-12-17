@@ -8,6 +8,7 @@ import { InvalidPhoto, readMedia, saveMedia } from "./siteMedia";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { publicPlatformScript } from "./publicConfig";
+import { scheduleTelegramOrderAlert } from "./telegramOrderAlert";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
@@ -344,6 +345,7 @@ async function startServer() {
     }
     try {
       const savedOrder = await saveOrder(order);
+      scheduleTelegramOrderAlert(order, savedOrder, type);
       if (savedOrder.created) {
         console.info("[Orders] Persisted", { orderId: savedOrder.id, type });
         notifyAdminOrderChange(savedOrder.id, savedOrder.status);
